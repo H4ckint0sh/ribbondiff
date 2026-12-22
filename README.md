@@ -114,9 +114,9 @@ Local, result and remote side by side. Changes that do not conflict are in the r
 start. Conflicts are red, the one to solve now has a grey background, and the bottom line says what to
 do next:
 
-![Three panes with one open conflict in red](docs/merge.png)
+![Three panes with one open conflict on a grey background](docs/merge.png)
 
-After taking the local side:
+After taking both sides, remote first:
 
 ![The same merge with the conflict resolved](docs/merge-resolved.png)
 

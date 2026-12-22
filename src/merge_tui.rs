@@ -109,10 +109,12 @@ impl<'a> View<'a> {
         let mut rows = Vec::new();
         for p in &self.pieces {
             let at = [pairs[0].left.len(), pairs[0].right.len(), pairs[1].right.len()];
+            let mut both = false;
             let (sides, text, conflict, selected) = match p {
                 Piece::Same(t) => ([t, t], t.clone(), false, false),
                 Piece::Change(c) => {
                     let choice = &self.choices[rows.len()];
+                    both = matches!(choice, Choice::Sides(s) if s.len() == 2) && c.sides.iter().all(|s| !s.is_empty());
                     ([&c.sides[0], &c.sides[1]], chosen(c, choice), open(c, choice), rows.len() == self.selected)
                 }
             };
@@ -139,9 +141,18 @@ impl<'a> View<'a> {
                         (c.kind, c.fill, c.band, c.under) = (red, red, red, None);
                     }
                 }
-                if conflict {
+                if both {
+                    // each side is new to the other: join it to the whole result, or the ribbon
+                    // would start halfway down the block
+                    for c in h.left.iter_mut().chain(&mut h.right) {
+                        (c.kind, c.fill, c.band, c.under, c.tail) = (Kind::Add, Kind::Add, Kind::Add, None, None);
+                        c.emph.clear();
+                    }
+                }
+                if conflict || both {
+                    let kind = if both { Kind::Add } else { red };
                     // one block from side to side, also where some of its lines are the same
-                    h.ribbons = vec![Ribbon { lt: 0.0, lb: h.left.len() as f64, rt: 0.0, rb: h.right.len() as f64, kind: red }];
+                    h.ribbons = vec![Ribbon { lt: 0.0, lb: h.left.len() as f64, rt: 0.0, rb: h.right.len() as f64, kind }];
                 }
                 pair.append(h);
             }
@@ -548,6 +559,21 @@ mod tests {
         // a side that deleted the lines, at the end of the file
         with("a\nb\nc\nd\ne\nf\n", "a\nb\nc\nd\ne\nf\nG\n", |v| {
             assert_eq!(v.pairs[0].left.last().map(|c| (c.text.as_str(), c.kind)), Some(("f", Kind::Conflict)));
+        });
+    }
+
+    #[test]
+    fn both_sides_join_the_whole_result() {
+        with(LOCAL_TEXT, REMOTE_TEXT, |v| {
+            v.take(0);
+            v.take(1);
+            let r = v.rows[v.selected].clone();
+            assert_eq!(r[RESULT].len(), 2);
+            for (i, pair) in v.pairs.iter().enumerate() {
+                let x = pair.ribbons.iter().find(|x| x.lt == r[i].start as f64).unwrap();
+                assert_eq!((x.lb, x.rt, x.rb), (r[i].end as f64, r[i + 1].start as f64, r[i + 1].end as f64));
+            }
+            assert!(v.result[r[RESULT].clone()].iter().all(|c| c.kind == Kind::Add));
         });
     }
 

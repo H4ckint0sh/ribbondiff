@@ -176,7 +176,7 @@ pub fn render_file(f: &FilePatch, hunks: &[(String, Hunk)], cfg: &Config, hl: &H
     if cfg.line_numbers {
         p.fit_numbers(hunks.iter().map(|h| &h.1));
     }
-    // a new or deleted file has nothing to compare with: its one side gets the full width
+    // one column of a new or deleted file needs only one line number
     let one_side = f.old == "/dev/null" || f.new == "/dev/null";
     for (i, (section, h)) in hunks.iter().enumerate() {
         if i > 0 || !section.is_empty() {
@@ -188,7 +188,7 @@ pub fn render_file(f: &FilePatch, hunks: &[(String, Hunk)], cfg: &Config, hl: &H
         let (old, new) = if f.new == "/dev/null" { (&f.old, &f.old) } else if f.old == "/dev/null" { (&f.new, &f.new) } else { (&f.old, &f.new) };
         let spans = |path: &str, v: &[Cell]| hl.lines(path, v.iter().map(|c| c.text.as_str()));
         let (left, right) = (spans(old, &h.left), spans(new, &h.right));
-        if cfg.mode == DiffMode::SideBySide && !one_side {
+        if cfg.mode == DiffMode::SideBySide {
             out.push_str(&p.hunk(h, &left, &right));
             continue;
         }
@@ -264,6 +264,8 @@ mod tests {
         let rows: Vec<&str> = out.lines().collect();
         assert_eq!(rows[0].split_whitespace().collect::<Vec<_>>(), ["a", "│", "1", "1", "│a"]);
         assert_eq!(rows[1].split_whitespace().collect::<Vec<_>>(), ["b", "c", "2~", "~2", "b", "d"]);
+        let new = render("--- /dev/null\n+++ b/x\n@@ -0,0 +1,2 @@\n+a\n+b\n", &cfg, &hl, &mut p);
+        assert!(new.lines().all(|l| l.chars().position(|c| c == 'a' || c == 'b') > Some(25)), "{new}");
         let unified = render(d, &Config { mode: DiffMode::Unified, ..cfg }, &hl, &mut p);
         assert_eq!(unified.lines().map(|l| l.chars().next().unwrap()).collect::<String>(), " -+");
     }

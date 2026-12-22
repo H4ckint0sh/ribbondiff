@@ -143,7 +143,11 @@ impl Painter {
         let text = if left { format!(" {num:<w$}") } else { format!("{num:>w$} ") };
         let style = cell.map_or(Style::default(), |c| Style {
             // numbers of added and deleted lines stand out, changed ones do not
-            fg: Some(if c.selected || matches!(gutter(c), Kind::Add | Kind::Delete) { self.palette.fg } else { self.palette.line_number }),
+            fg: Some(match gutter(c) {
+                _ if c.selected => self.palette.header,
+                Kind::Add | Kind::Delete => self.palette.fg,
+                _ => self.palette.line_number,
+            }),
             bg: self.palette.band(gutter(c)),
             bold: c.selected,
             under: c.under.and_then(|k| self.palette.band(k)),

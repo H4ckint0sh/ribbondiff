@@ -35,11 +35,33 @@ git:
       type: stdinFilter
 ```
 
+## Merging
+
+`ribbon merge BASE LOCAL REMOTE OUTPUT` shows local, result and remote side by side.
+Changes that do not conflict are in the result from the start; conflicts are red.
+
+| Key | |
+| --- | --- |
+| `n` `N` | next, previous conflict |
+| `]c` `[c` | next, previous change |
+| `>` `<` | take local, remote (again: put it back); a click on `»` or `«` does the same |
+| `b` `x` `u` | take both, neither, undo |
+| `w` `q` | save, quit |
+
+Conflicts left open are saved with conflict markers, and the exit code is 1. `--auto` merges
+without the view.
+
+```sh
+git config --global merge.tool ribbon
+git config --global mergetool.ribbon.cmd '/path/to/ribbon merge "$BASE" "$LOCAL" "$REMOTE" "$MERGED"'
+git config --global mergetool.ribbon.trustExitCode true
+```
+
 ## Configuration
 
 `~/.config/ribbon/config.toml`; `ribbon --generate-config` writes one with every option
 explained (see [examples/config.toml](examples/config.toml)). `ribbon --list-themes` lists the
-themes. Files whose sides drift far apart get wider ribbons than in diffbandit.nvim; set
+themes; the default, Nord, has the colours of nord.nvim. Files whose sides drift far apart get wider ribbons than in diffbandit.nvim; set
 `max_divider_width = 1.45` for its fixed width.
 
 ## Licence

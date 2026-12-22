@@ -103,22 +103,20 @@ impl<'a> View<'a> {
         let mut rows = Vec::new();
         for p in &self.pieces {
             let at = [pairs[0].left.len(), pairs[0].right.len(), pairs[1].right.len()];
-            let (sides, text, base, conflict, selected) = match p {
-                Piece::Same(t) => ([t, t], t.clone(), t, false, false),
+            let (sides, text, conflict, selected) = match p {
+                Piece::Same(t) => ([t, t], t.clone(), false, false),
                 Piece::Change(c) => {
                     let choice = &self.choices[rows.len()];
-                    ([&c.sides[0], &c.sides[1]], chosen(c, choice), &c.base, open(c, choice), rows.len() == self.selected)
+                    ([&c.sides[0], &c.sides[1]], chosen(c, choice), open(c, choice), rows.len() == self.selected)
                 }
             };
             let result: Vec<String> = text.lines().map(crate::render::hunk::printable).collect();
             for (i, pair) in pairs.iter_mut().enumerate() {
                 let side: Vec<String> = sides[i].lines().map(crate::render::hunk::printable).collect();
                 let (s, r) = ((&side[..], at[2 * i] + 1), (&result[..], at[RESULT] + 1));
-                // colours say what happened to the base: green is new on either side
-                let from_side = sides[i] == base;
-                let (old, new) = if from_side { (s, r) } else { (r, s) };
-                let mut h = Hunk::from_lines(old, new, self.cfg.ignore_whitespace, self.cfg.word_diff);
-                if from_side != (i == 0) {
+                // green: in the result but not on this side; red: on this side but not in the result
+                let mut h = Hunk::from_lines(s, r, self.cfg.ignore_whitespace, self.cfg.word_diff);
+                if i == 1 {
                     h = h.mirrored();
                 }
                 for c in h.left.iter_mut().chain(&mut h.right) {
@@ -210,7 +208,7 @@ impl<'a> View<'a> {
     /// The change whose arrow stands in line `row` of the local (0) or remote (1) pane.
     fn arrow(&self, side: usize, row: usize) -> Option<usize> {
         self.changes().zip(&self.rows).position(|((c, choice), r)| {
-            r[2 * side].start == row && !r[2 * side].is_empty() && c.sides[side] != c.base && chosen(c, choice) != c.sides[side]
+            r[2 * side].start == row && !r[2 * side].is_empty() && c.sides[side] != c.base && chosen(c, choice) != c.sides[side] && !matches!(choice, Choice::Sides(s) if s.contains(&side))
         })
     }
 
@@ -235,7 +233,9 @@ impl<'a> View<'a> {
         let [lw, mw, _] = p.merge_cols();
         let left = lw + nums[0] + 2 + conn;
         let middle = nums[1] + mw + 2 + conn;
-        let bar = fit(" Local", left) + &fit(&format!("Result  {}", self.name), middle) + "Remote";
+        let state = format!("  {}/{} changes, {} conflicts ", (self.selected + 1).min(self.rows.len()), self.rows.len(), self.conflicts());
+        let bar = fit(" Local", left) + &fit(&format!("Result  {}", self.name), middle.saturating_sub(2)) + "  Remote";
+        let bar = fit(&bar, p.width.saturating_sub(state.len())) + &state;
         let head = Style { fg: Some(p.palette.header), bg: Some(p.palette.header_bg), bold: true, ..Style::default() };
         let mut lines = vec![p.fitted(&bar, p.width, head)];
 
@@ -255,10 +255,9 @@ impl<'a> View<'a> {
             lines.push(p.merge_row([cell(0), cell(1), cell(2)], [&columns[0][y], &columns[1][y]], arrows, self.skip));
         }
         let help = " > < take local/remote   b both   x neither   u undo   n N conflict   ]c [c change   w save   q quit";
-        let state = format!(" {}/{} changes, {} conflicts ", (self.selected + 1).min(self.rows.len()), self.rows.len(), self.conflicts());
         let text = if message.is_empty() { help } else { message };
-        let style = Style { fg: Some(p.palette.line_number), bg: Some(p.palette.header_bg), ..Style::default() };
-        lines.push(p.fitted(&(fit(text, p.width.saturating_sub(state.len())) + &state), p.width, style));
+        let style = Style { fg: Some(p.palette.header), bg: Some(p.palette.header_bg), ..Style::default() };
+        lines.push(p.fitted(text, p.width, style));
         (lines, ids)
     }
 
@@ -409,6 +408,15 @@ mod tests {
             assert_eq!((v.arrow(0, 4), v.arrow(1, 3), v.arrow(0, 1)), (Some(1), Some(1), None));
             v.take(0);
             assert_eq!((v.arrow(0, 4), v.arrow(1, 3)), (None, Some(1)));
+        });
+    }
+
+    #[test]
+    fn taking_both_is_green_and_leaves_no_arrows() {
+        with(LOCAL_TEXT, REMOTE_TEXT, |v| {
+            v.choose(Choice::Sides(vec![0, 1]));
+            assert!(v.result.iter().all(|c| c.kind != Kind::Delete));
+            assert_eq!((v.arrow(0, 4), v.arrow(1, 3)), (None, None));
         });
     }
 

@@ -156,12 +156,12 @@ impl Default for Config {
 }
 
 impl Config {
-    /// `$RIBBON_CONFIG_DIR`, else `$XDG_CONFIG_HOME/ribbon`, else `~/.config/ribbon`.
+    /// `$RIBBONDIFF_CONFIG_DIR`, else `$XDG_CONFIG_HOME/ribbondiff`, else `~/.config/ribbondiff`.
     pub fn path() -> PathBuf {
         let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let dir = var("RIBBON_CONFIG_DIR")
-            .or_else(|| var("XDG_CONFIG_HOME").map(|d| d.join("ribbon")))
-            .unwrap_or_else(|| var("HOME").unwrap_or_default().join(".config/ribbon"));
+        let dir = var("RIBBONDIFF_CONFIG_DIR")
+            .or_else(|| var("XDG_CONFIG_HOME").map(|d| d.join("ribbondiff")))
+            .unwrap_or_else(|| var("HOME").unwrap_or_default().join(".config/ribbondiff"));
         dir.join("config.toml")
     }
 

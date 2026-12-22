@@ -1,5 +1,5 @@
 [package]
-name = "ribbon"
+name = "ribbondiff"
 version = "0.1.0"
 edition = "2021"
 description = "Side-by-side terminal diff viewer with a connector gutter (ribbon) — standalone port of diffbandit.nvim's model"

@@ -1,7 +1,7 @@
-# ribbon configuration: ~/.config/ribbon/config.toml
+# ribbondiff configuration: ~/.config/ribbondiff/config.toml
 # Every key is optional; command-line flags win over this file.
 
-# Syntax theme, `ribbon --list-themes` shows them all.
+# Syntax theme, `ribbondiff --list-themes` shows them all.
 theme = "Nord"
 # Directory with extra .tmTheme files, used by file name.
 # themes_dir = "/path/to/themes"
@@ -15,7 +15,7 @@ line_numbers = true
 word_diff = true
 # Show lines that differ only in whitespace as unchanged.
 ignore_whitespace = false
-# Unchanged lines around changes, for `ribbon pager`; a piped diff has git's own.
+# Unchanged lines around changes, for `ribbondiff pager`; a piped diff has git's own.
 context = 3
 # Total width in columns, 0 = the terminal's width.
 max_width = 0
@@ -56,6 +56,6 @@ image_colorspace = "auto"
 # change = "#34465e"
 # change_emphasis = "#4a6588"
 
-# Highlight more extensions as a language ribbon knows.
+# Highlight more extensions as a language ribbondiff knows.
 # [languages.json]
 # extensions = ["jsonl", "webmanifest"]

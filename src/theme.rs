@@ -137,7 +137,7 @@ impl Highlighter {
         let mut themes = themes(cfg.themes_dir.as_deref())?;
         let key = themes.keys().find(|k| k.eq_ignore_ascii_case(&cfg.theme)).cloned();
         let Some(key) = key else {
-            bail!("unknown theme {:?}; `ribbon --list-themes` shows the available ones", cfg.theme)
+            bail!("unknown theme {:?}; `ribbondiff --list-themes` shows the available ones", cfg.theme)
         };
         let mut theme = themes.remove(&key).expect("key comes from the map");
         theme.name = Some(key);

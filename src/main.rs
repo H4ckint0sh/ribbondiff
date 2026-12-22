@@ -21,9 +21,9 @@ use theme::Highlighter;
 
 /// Diff viewer that joins both sides with ribbons, after diffbandit.nvim.
 ///
-/// Without a command it reads a diff on stdin: `git diff | ribbon`.
+/// Without a command it reads a diff on stdin: `git diff | ribbondiff`.
 #[derive(Parser)]
-#[command(name = "ribbon", version)]
+#[command(name = "ribbondiff", version)]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -195,7 +195,7 @@ fn run() -> Result<ExitCode> {
         println!("{}", path.display());
         match std::fs::read_to_string(&path) {
             Ok(s) => print!("{s}"),
-            Err(_) => println!("(no config file; `ribbon --generate-config` writes one)"),
+            Err(_) => println!("(no config file; `ribbondiff --generate-config` writes one)"),
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -255,7 +255,7 @@ fn run() -> Result<ExitCode> {
             match &cli.input {
                 Some(p) => input = read(p)?,
                 None if std::io::stdin().is_terminal() => {
-                    anyhow::bail!("nothing on stdin: use `git diff | ribbon`, `ribbon git` or `ribbon --help`")
+                    anyhow::bail!("nothing on stdin: use `git diff | ribbondiff`, `ribbondiff git` or `ribbondiff --help`")
                 }
                 None => {
                     std::io::stdin().read_to_end(&mut input)?;
@@ -272,7 +272,7 @@ fn run() -> Result<ExitCode> {
 
 fn main() -> ExitCode {
     run().unwrap_or_else(|e| {
-        eprintln!("ribbon: {e:#}");
+        eprintln!("ribbondiff: {e:#}");
         ExitCode::from(2)
     })
 }

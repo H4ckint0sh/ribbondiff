@@ -90,14 +90,29 @@ git:
       type: stdinFilter
 ```
 
-To solve conflicts from lazygit, first set ribbondiff as git's [merge tool](#merging). Then
-press `M` in the Files panel and `m` for the external merge tool. It goes through all
-conflicted files, one after another.
+lazygit draws conflicted files itself. This makes `M` open the selected file in ribbondiff's
+[merge view](#merging) instead of lazygit's own menu:
+
+```yaml
+customCommands:
+  - key: "M"
+    context: "files, mergeConflicts"
+    command: >-
+      git
+      -c mergetool.ribbondiff.cmd='ribbondiff merge "$BASE" "$LOCAL" "$REMOTE" "$MERGED"'
+      -c mergetool.ribbondiff.trustExitCode=true
+      -c mergetool.keepBackup=false
+      -c mergetool.writeToTemp=true
+      mergetool --no-prompt --tool=ribbondiff -- {{.SelectedPath | quote}}
+    description: "Solve conflicts in ribbondiff"
+    output: terminal
+```
 
 ## Merging
 
 Local, result and remote side by side. Changes that do not conflict are in the result from the
-start. Conflicts are red, and the arrows show what you can take:
+start. Conflicts are red, the one to solve now has a grey background, and the bottom line says what to
+do next:
 
 ![Three panes with one open conflict in red](docs/merge.png)
 
@@ -116,13 +131,17 @@ git config --global mergetool.keepBackup false    # optional: leave no .orig fil
 
 | Key | |
 | --- | --- |
-| `n` `N` | next, previous conflict |
-| `]c` `[c` | next, previous change |
-| `>` `<` | take local, remote; again to put it back |
+| `←` `→` | go to the local, remote side; its name in the title bar is highlighted |
+| `space` | take that side; again to put it back |
+| `↑` `↓` | previous, next conflict |
 | `b` `x` `u` | take both, neither, undo |
 | `w` `q` | save, quit |
+| `n` `N` | next, previous conflict that is not solved |
+| `]c` `[c` | next, previous change, also those without a conflict |
+| `>` `<` | add the local, remote side; both in the order you press them |
 
-Clicking `»` or `«` takes that side too. The scroll keys are those of the diff view.
+Clicking `»` or `«` takes that side too. `j` `k` and the mouse wheel scroll, `h` `l` scroll
+sideways.
 
 Conflicts left open are saved with conflict markers, and the exit code is 1. `--auto` merges
 without the view. The result cannot be edited by hand in the view.

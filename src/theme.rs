@@ -15,6 +15,8 @@ pub enum Kind {
     Add,
     Delete,
     Change,
+    /// The merge conflict to solve now.
+    Conflict,
 }
 
 #[derive(Debug, Clone)]
@@ -24,6 +26,8 @@ pub struct Palette {
     pub separator: Rgb,
     pub header: Rgb,
     pub header_bg: Rgb,
+    /// Behind the conflict to solve now.
+    selection: Rgb,
     pub add: Rgb,
     pub delete: Rgb,
     pub change: Rgb,
@@ -38,7 +42,28 @@ impl Palette {
             Kind::Add => Some(self.add),
             Kind::Delete => Some(self.delete),
             Kind::Change => Some(self.change),
+            Kind::Conflict => Some(self.selection),
         }
+    }
+
+    /// Behind the words of `kind` that differ.
+    pub fn emphasis(&self, kind: Kind) -> Rgb {
+        match kind {
+            Kind::Conflict => self.conflict(0.6),
+            Kind::Delete => self.conflict(0.35),
+            _ => self.change_emphasis,
+        }
+    }
+
+    /// A syntax colour made readable on a strong background.
+    pub fn on_strong(&self, c: Rgb) -> Rgb {
+        blend(c, self.fg, 0.6)
+    }
+
+    /// The red of deleted lines, made stronger by `t`.
+    fn conflict(&self, t: f64) -> Rgb {
+        let strong = if luminance(self.delete) < 0.5 { Rgb(0xb8, 0x3a, 0x4a) } else { Rgb(0xff, 0x80, 0x88) };
+        blend(self.delete, strong, t)
     }
 
     fn new(theme: &Theme, cfg: &Config) -> Palette {
@@ -86,6 +111,7 @@ impl Palette {
             separator: o.separator.unwrap_or(blend(bg, line_number, 0.3)),
             header: o.header.or(scope("entity.name.function")).unwrap_or(fg),
             header_bg: blend(bg, fg, 0.08),
+            selection: if nord { Rgb(0x43, 0x4c, 0x5e) } else { blend(bg, fg, 0.2) },
             add,
             delete,
             change,
@@ -203,6 +229,7 @@ mod tests {
             let p = Highlighter::new(&Config { theme: name.clone(), ..Config::default() }).unwrap().palette;
             assert!(delta(p.add, p.delete) > 0.03 && delta(p.add, p.change) > 0.03, "{name}: {p:?}");
             assert!(delta(p.change, p.change_emphasis) > 0.03, "{name}: {p:?}");
+            assert!(delta(p.selection, p.delete) > 0.03 && delta(p.selection, p.emphasis(Kind::Conflict)) > 0.03, "{name}: {p:?}");
         }
     }
 

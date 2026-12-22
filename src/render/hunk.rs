@@ -24,11 +24,13 @@ pub struct Cell {
     pub under: Option<Kind>,
     /// Part of the selected change: its line number stands out.
     pub selected: bool,
+    /// On the side of the change that `space` takes.
+    pub cursor: bool,
 }
 
 impl Cell {
     pub fn new(text: String, num: usize, kind: Kind) -> Cell {
-        Cell { text, num, kind, fill: kind, band: kind, emph: Vec::new(), tail: None, under: None, selected: false }
+        Cell { text, num, kind, fill: kind, band: kind, emph: Vec::new(), tail: None, under: None, selected: false, cursor: false }
     }
 }
 

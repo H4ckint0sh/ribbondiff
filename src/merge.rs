@@ -80,6 +80,11 @@ pub fn push_conflict(out: &mut String, sides: &[String; 2]) {
     }
 }
 
+/// What the conflict markers in a file call its two sides.
+pub fn marker_labels(text: &str) -> [Option<&str>; 2] {
+    ["<<<<<<< ", ">>>>>>> "].map(|m| text.lines().find_map(|l| l.strip_prefix(m)))
+}
+
 pub fn merge3(base: &str, local: &str, remote: &str) -> Merged {
     let mut out = Merged { text: String::new(), conflicts: 0 };
     for p in pieces(base, local, remote) {
@@ -171,5 +176,11 @@ mod tests {
             assert_eq!(merge(BASE, BASE, side), (side.into(), 0));
             assert_eq!(merge(BASE, side, side), (side.into(), 0));
         }
+    }
+
+    #[test]
+    fn finds_the_names_of_the_sides() {
+        assert_eq!(marker_labels("a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> feature/x\n"), [Some("HEAD"), Some("feature/x")]);
+        assert_eq!(marker_labels("a\n"), [None, None]);
     }
 }

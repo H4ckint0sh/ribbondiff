@@ -144,8 +144,10 @@ impl Painter {
         let style = cell.map_or(Style::default(), |c| Style {
             // numbers of added and deleted lines stand out, changed ones do not
             fg: Some(match gutter(c) {
-                _ if c.selected => self.palette.header,
-                Kind::Add | Kind::Delete => self.palette.fg,
+                k if c.cursor || (c.selected && k != Kind::Conflict) => self.palette.header,
+                // a line next to the conflict, only in its background
+                Kind::Conflict if !c.selected => self.palette.on_strong(self.palette.line_number),
+                Kind::Add | Kind::Delete | Kind::Conflict => self.palette.fg,
                 _ => self.palette.line_number,
             }),
             bg: self.palette.band(gutter(c)),
@@ -180,7 +182,7 @@ impl Painter {
             if cell.tail.is_some_and(|t| i >= t) {
                 Some(p.add)
             } else if cell.emph.iter().any(|(a, b)| (*a..*b).contains(&i)) {
-                Some(p.change_emphasis)
+                Some(p.emphasis(cell.kind))
             } else {
                 p.band(cell.kind)
             }
@@ -192,7 +194,13 @@ impl Painter {
         'spans: for s in spans {
             for c in s.text.chars() {
                 let w = c.width().unwrap_or(0);
-                let style = Style { fg: Some(s.fg), bg: bg(i), bold: s.bold, italic: s.italic, under };
+                let bg = bg(i);
+                let fg = match cell.kind {
+                    Kind::Conflict if bg == Some(p.emphasis(cell.kind)) => p.fg,
+                    Kind::Conflict => p.on_strong(s.fg),
+                    _ => s.fg,
+                };
+                let style = Style { fg: Some(fg), bg, bold: s.bold, italic: s.italic, under };
                 if col >= skip {
                     if used + w > room {
                         break 'spans;
@@ -268,6 +276,7 @@ impl Painter {
             let mark = |c: Option<&Cell>| match c.map(|c| c.kind) {
                 Some(Kind::Change) => '~',
                 Some(Kind::Delete) => '-',
+                Some(Kind::Conflict) => '!',
                 Some(Kind::Add) => '+',
                 _ => ' ',
             };
@@ -364,6 +373,15 @@ impl Painter {
     pub fn fitted(&self, text: &str, width: usize, style: Style) -> String {
         let mut line = self.line();
         line.put(&fit(text, width), style);
+        line.finish()
+    }
+
+    /// A line of differently styled parts, each with its width.
+    pub fn parts(&self, parts: &[(&str, usize, Style)]) -> String {
+        let mut line = self.line();
+        for (text, width, style) in parts {
+            line.put(&fit(text, *width), *style);
+        }
         line.finish()
     }
 

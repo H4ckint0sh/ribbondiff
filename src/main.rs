@@ -236,7 +236,12 @@ fn run() -> Result<ExitCode> {
                 merge::merge3(&b, &l, &r)
             } else {
                 let name = output.to_string_lossy();
-                match merge_tui::run(&name, [&b, &l, &r], &cfg, &hl, &mut painter(&cfg, &hl))? {
+                // git has left its conflict markers in the output, with the names of both sides
+                let current = std::fs::read(&output).unwrap_or_default();
+                let current = String::from_utf8_lossy(&current);
+                let [local, remote] = merge::marker_labels(&current).map(|l| l.unwrap_or_default().to_string());
+                let local = if local == "HEAD" { git::branch().unwrap_or(local) } else { local };
+                match merge_tui::run(&name, [local, remote], [&b, &l, &r], &cfg, &hl, &mut painter(&cfg, &hl))? {
                     Some(m) => m,
                     None => {
                         eprintln!("merge not saved; {name} is unchanged");

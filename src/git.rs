@@ -15,6 +15,12 @@ pub struct Repo {
     staged: bool,
 }
 
+/// The branch checked out in the current directory's repository.
+pub fn branch() -> Option<String> {
+    let out = git(None, &["branch", "--show-current"]).ok()?;
+    Some(String::from_utf8_lossy(&out).trim().to_string()).filter(|b| !b.is_empty())
+}
+
 fn git(root: Option<&PathBuf>, args: &[&str]) -> Result<Vec<u8>> {
     let mut cmd = Command::new("git");
     if let Some(root) = root {

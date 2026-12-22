@@ -4,7 +4,7 @@ use crate::config::Config;
 use crate::merge::{pieces, push_conflict, push_lines, Change, Merged, Piece};
 use crate::render::hunk::{Cell, Hunk};
 use crate::render::ribbon::Ribbon;
-use crate::render::row::{fit, Painter, Style};
+use crate::render::row::{Painter, Style};
 use crate::theme::{Highlighter, Kind, Span};
 use crate::tui::{Screen, JUMP_CONTEXT};
 use anyhow::Result;
@@ -27,12 +27,16 @@ enum Choice {
 
 struct View<'a> {
     name: String,
+    /// Branches of the local and the remote side, when known.
+    branches: [String; 2],
     cfg: &'a Config,
     hl: &'a Highlighter,
     pieces: Vec<Piece>,
     /// One per change.
     choices: Vec<Choice>,
     selected: usize,
+    /// The side of the selected change that the cursor is on: 0 = local, 1 = remote.
+    side: usize,
     /// Local to result, and result to remote.
     pairs: [Hunk; 2],
     /// The result's lines, coloured from both pairs.
@@ -68,11 +72,13 @@ impl<'a> View<'a> {
         let choices = vec![Choice::Start; pieces.iter().filter(|p| matches!(p, Piece::Change(_))).count()];
         let mut v = View {
             name: name.into(),
+            branches: Default::default(),
             cfg,
             hl,
             pieces,
             choices,
             selected: 0,
+            side: 0,
             pairs: Default::default(),
             result: Vec::new(),
             spans: Default::default(),
@@ -110,6 +116,8 @@ impl<'a> View<'a> {
                     ([&c.sides[0], &c.sides[1]], chosen(c, choice), open(c, choice), rows.len() == self.selected)
                 }
             };
+            // the conflict to solve now is stronger than the others
+            let red = if selected { Kind::Conflict } else { Kind::Delete };
             let result: Vec<String> = text.lines().map(crate::render::hunk::printable).collect();
             for (i, pair) in pairs.iter_mut().enumerate() {
                 let side: Vec<String> = sides[i].lines().map(crate::render::hunk::printable).collect();
@@ -119,15 +127,22 @@ impl<'a> View<'a> {
                 if i == 1 {
                     h = h.mirrored();
                 }
+                let block = if i == 0 { &mut h.left } else { &mut h.right };
+                block.iter_mut().for_each(|c| c.cursor = selected && i == self.side);
                 for c in h.left.iter_mut().chain(&mut h.right) {
                     c.selected = selected;
-                    if conflict && c.kind != Kind::Context {
-                        (c.kind, c.fill, c.band, c.tail) = (Kind::Delete, Kind::Delete, Kind::Delete, None);
-                        c.emph.clear();
+                    if conflict {
+                        let whole = matches!(c.kind, Kind::Add | Kind::Delete).then_some(0);
+                        // the conflict to solve now has one background; there only words are marked
+                        let from = c.tail.take().or(whole).filter(|from| !selected || *from > 0);
+                        c.emph.extend(from.map(|from| (from, c.text.chars().count())));
+                        (c.kind, c.fill, c.band, c.under) = (red, red, red, None);
                     }
-                    c.under = c.under.map(|k| if conflict { Kind::Delete } else { k });
                 }
-                h.ribbons.iter_mut().filter(|_| conflict).for_each(|r| r.kind = Kind::Delete);
+                if conflict {
+                    // one block from side to side, also where some of its lines are the same
+                    h.ribbons = vec![Ribbon { lt: 0.0, lb: h.left.len() as f64, rt: 0.0, rb: h.right.len() as f64, kind: red }];
+                }
                 pair.append(h);
             }
             if let Piece::Change(_) = p {
@@ -140,6 +155,25 @@ impl<'a> View<'a> {
             .zip(&pairs[1].left)
             .map(|(a, b)| Cell { under: a.under.or(b.under), ..if a.kind == Kind::Context { b } else { a }.clone() })
             .collect();
+        // the background of the conflict to solve now reaches one line further, up and down
+        if let Some(r) = rows.get(self.selected).filter(|_| self.changes().nth(self.selected).is_some_and(|(c, ch)| open(c, ch))) {
+            let [local, remote] = &mut pairs;
+            let mut wide = r.clone();
+            for (pane, r) in [&mut local.left, &mut self.result, &mut remote.right].into_iter().zip(&mut wide) {
+                let mut widen = |i: Option<usize>| {
+                    let c = i.and_then(|i| pane.get_mut(i)).filter(|c| c.kind == Kind::Context);
+                    c.map(|c| (c.kind, c.fill, c.band) = (Kind::Conflict, Kind::Conflict, Kind::Conflict)).is_some()
+                };
+                let (up, down) = (widen(r.start.checked_sub(1)), widen(Some(r.end)));
+                *r = r.start - usize::from(up)..r.end + usize::from(down);
+            }
+            for (i, pair) in pairs.iter_mut().enumerate() {
+                let (l, r) = (&wide[i], &wide[i + 1]);
+                for x in pair.ribbons.iter_mut().filter(|x| x.kind == Kind::Conflict) {
+                    (x.lt, x.lb, x.rt, x.rb) = (l.start as f64, l.end as f64, r.start as f64, r.end as f64);
+                }
+            }
+        }
         let lines = |v: &[Cell]| self.hl.lines(&self.name, v.iter().map(|c| c.text.as_str()));
         self.spans = [lines(&pairs[0].left), lines(&self.result), lines(&pairs[1].right)];
         (self.pairs, self.rows) = (pairs, rows);
@@ -153,9 +187,9 @@ impl<'a> View<'a> {
         self.top = [0, 1, 2].map(|i| r[i].start - up);
     }
 
-    /// Select the next or previous change, or only among open conflicts.
-    fn select(&mut self, forward: bool, conflicts: bool) -> bool {
-        let fits: Vec<usize> = self.changes().enumerate().filter(|(_, (c, ch))| !conflicts || open(c, ch)).map(|(i, _)| i).collect();
+    /// Select the next or previous change that is `wanted`.
+    fn select(&mut self, forward: bool, wanted: fn(&Change, &Choice) -> bool) -> bool {
+        let fits: Vec<usize> = self.changes().enumerate().filter(|(_, (c, ch))| wanted(c, ch)).map(|(i, _)| i).collect();
         let to = if forward { fits.iter().find(|i| **i > self.selected) } else { fits.iter().rev().find(|i| **i < self.selected) };
         let Some(&to) = to else { return false };
         self.selected = to;
@@ -171,8 +205,22 @@ impl<'a> View<'a> {
         }
     }
 
+    /// Move the cursor to a side of the selected change.
+    fn point(&mut self, side: usize) {
+        self.side = side;
+        self.build();
+    }
+
+    /// Take only the side the cursor is on, or put it back.
+    fn pick(&mut self) {
+        let only = Choice::Sides(vec![self.side]);
+        let again = self.choices.get(self.selected) == Some(&only);
+        self.choose(if again { Choice::Start } else { only });
+    }
+
     /// Take a side of the selected change after what was taken before, or put it back.
     fn take(&mut self, side: usize) {
+        self.side = side;
         let mut sides = match self.choices.get(self.selected) {
             Some(Choice::Sides(s)) => s.clone(),
             _ => Vec::new(),
@@ -233,12 +281,7 @@ impl<'a> View<'a> {
         let [lw, mw, _] = p.merge_cols();
         let left = lw + nums[0] + 2 + conn;
         let middle = nums[1] + mw + 2 + conn;
-        let open = self.conflicts();
-        let state = format!("  {}/{} changes, {open} conflict{} ", (self.selected + 1).min(self.rows.len()), self.rows.len(), if open == 1 { "" } else { "s" });
-        let bar = fit(" Local", left) + &fit(&format!("Result  {}", self.name), middle.saturating_sub(2)) + "  Remote";
-        let bar = fit(&bar, p.width.saturating_sub(state.len())) + &state;
-        let head = Style { fg: Some(p.palette.header), bg: Some(p.palette.header_bg), bold: true, ..Style::default() };
-        let mut lines = vec![p.fitted(&bar, p.width, head)];
+        let mut lines = vec![self.titles(p, [left, middle])];
 
         let mut ids = Vec::new();
         let mut columns = Vec::new();
@@ -255,11 +298,50 @@ impl<'a> View<'a> {
             let arrows = [0, 1].map(|s| self.arrow(s, self.top[2 * s] + y).is_some());
             lines.push(p.merge_row([cell(0), cell(1), cell(2)], [&columns[0][y], &columns[1][y]], arrows, self.skip));
         }
-        let help = " > < take local/remote   b both   x neither   u undo   n N conflict   ]c [c change   w save   q quit";
-        let text = if message.is_empty() { help } else { message };
-        let style = Style { fg: Some(p.palette.header), bg: Some(p.palette.header_bg), ..Style::default() };
+        let (help, bg) = self.help();
+        let (text, bg) = if message.is_empty() { (help.as_str(), bg) } else { (message, None) };
+        let style = Style { fg: Some(p.palette.fg), bg: bg.and_then(|k| if k == Kind::Conflict { Some(p.palette.emphasis(k)) } else { p.palette.band(k) }).or(Some(p.palette.header_bg)), bold: true, ..Style::default() };
         lines.push(p.fitted(text, p.width, style));
         (lines, ids)
+    }
+
+    /// The title bar: each pane's role, then its branch or where the merge stands.
+    fn titles(&self, p: &Painter, [left, middle]: [usize; 2]) -> String {
+        let role = Style { fg: Some(p.palette.header), bg: Some(p.palette.header_bg), bold: true, ..Style::default() };
+        // the side that `space` takes
+        let side = |i: usize| if self.side == i { Style { fg: role.bg, bg: role.fg, ..role } } else { role };
+        let info = Style { fg: Some(p.palette.fg), bold: false, ..role };
+        let conflicts: Vec<usize> = self.changes().enumerate().filter(|(_, (c, _))| c.auto.is_none()).map(|(i, _)| i).collect();
+        let place = match conflicts.iter().position(|i| *i == self.selected) {
+            Some(i) => format!("conflict {}/{}", i + 1, conflicts.len()),
+            None => format!("change {}/{}", (self.selected + 1).min(self.rows.len()), self.rows.len()),
+        };
+        let modified = if self.choices.iter().all(|c| *c == Choice::Start) { "" } else { "  modified" };
+        let open = self.conflicts();
+        let left_open = format!("{open} conflict{} left ", if open == 1 { "" } else { "s" });
+        let right = p.width.saturating_sub(left + middle + left_open.len());
+        let (local, result, remote) = (" local/current ", "merge result  ", " remote/incoming ");
+        p.parts(&[
+            (local, local.len().min(left), side(0)),
+            (&format!("  {}", self.branches[0]), left.saturating_sub(local.len()), info),
+            (result, result.len().min(middle), role),
+            (&format!("{place}{modified}  {}", self.name), middle.saturating_sub(result.len()), info),
+            (remote, remote.len().min(right), side(1)),
+            (&format!("  {}", self.branches[1]), right.saturating_sub(remote.len()), info),
+            (&left_open, left_open.len(), if open > 0 { role } else { info }),
+        ])
+    }
+
+    /// What to do next, and the colour that goes with it.
+    fn help(&self) -> (String, Option<Kind>) {
+        let (here, other) = if self.side == 0 { ("LOCAL", "→ remote") } else { ("REMOTE", "← local") };
+        if self.changes().nth(self.selected).is_some_and(|(c, ch)| open(c, ch)) {
+            (format!(" CONFLICT   space take {here}   {other}   b both   x neither        ↑ ↓ other conflicts   q quit"), Some(Kind::Conflict))
+        } else if self.conflicts() > 0 {
+            (format!(" CONFLICTS LEFT   n next one        this change:   space take {here}   {other}   u undo        w save   q quit"), None)
+        } else {
+            (" NO CONFLICTS LEFT   w save and close        ↑ ↓ look again   u undo   q quit without saving".into(), Some(Kind::Add))
+        }
     }
 
     /// A click on an arrow takes that side; elsewhere it selects the change under it.
@@ -278,14 +360,18 @@ impl<'a> View<'a> {
         let pane = if x < result { LOCAL } else if x < remote_arrow { RESULT } else { REMOTE };
         if let Some(i) = self.rows.iter().position(|r| r[pane].contains(&(self.top[pane] + y))) {
             self.selected = i;
+            self.side = if pane == RESULT { self.side } else { usize::from(pane == REMOTE) };
             self.build();
         }
     }
 }
 
 /// Merge `texts` (base, local, remote) by hand; None when the user quits without saving.
-pub fn run(name: &str, texts: [&str; 3], cfg: &Config, hl: &Highlighter, p: &mut Painter) -> Result<Option<Merged>> {
+pub fn run(name: &str, branches: [String; 2], texts: [&str; 3], cfg: &Config, hl: &Highlighter, p: &mut Painter) -> Result<Option<Merged>> {
     let mut v = View::new(name, texts, cfg, hl);
+    v.branches = branches;
+    // the view has the terminal to itself, also when lazygit started it
+    p.lazygit = false;
     let mut screen = Screen::enter()?;
     let (mut pending, mut message, mut quitting) = (None, "", false);
     let saved = loop {
@@ -306,16 +392,24 @@ pub fn run(name: &str, texts: [&str; 3], cfg: &Config, hl: &Highlighter, p: &mut
                     (_, KeyCode::Char('d')) if ctrl => v.scroll(v.focus, page / 2),
                     (_, KeyCode::Char('u')) if ctrl => v.scroll(v.focus, -page / 2),
                     (Some(b), KeyCode::Char('c')) => {
-                        if !v.select(b == ']', false) {
+                        if !v.select(b == ']', |_, _| true) {
                             message = " no more changes";
                         }
                     }
                     (_, KeyCode::Char(b @ (']' | '['))) => pending = Some(b),
                     (_, KeyCode::Char(c @ ('n' | 'N'))) => {
-                        if !v.select(c == 'n', true) {
+                        if !v.select(c == 'n', open) {
                             message = " no more conflicts this way";
                         }
                     }
+                    (_, KeyCode::Down | KeyCode::Up) => {
+                        if !v.select(k.code == KeyCode::Down, |c, _| c.auto.is_none()) {
+                            message = " no more conflicts this way";
+                        }
+                    }
+                    (_, KeyCode::Left) => v.point(0),
+                    (_, KeyCode::Right) => v.point(1),
+                    (_, KeyCode::Char(' ') | KeyCode::Enter) => v.pick(),
                     (_, KeyCode::Char('>')) => v.take(0),
                     (_, KeyCode::Char('<')) => v.take(1),
                     (_, KeyCode::Char('b')) => v.choose(Choice::Sides(vec![0, 1])),
@@ -329,14 +423,14 @@ pub fn run(name: &str, texts: [&str; 3], cfg: &Config, hl: &Highlighter, p: &mut
                         quitting = true;
                         message = " not saved: w saves, q again quits without saving";
                     }
-                    (_, KeyCode::Char('j') | KeyCode::Down) => v.scroll(v.focus, 1),
-                    (_, KeyCode::Char('k') | KeyCode::Up) => v.scroll(v.focus, -1),
-                    (_, KeyCode::Char(' ') | KeyCode::PageDown) => v.scroll(v.focus, page),
+                    (_, KeyCode::Char('j')) => v.scroll(v.focus, 1),
+                    (_, KeyCode::Char('k')) => v.scroll(v.focus, -1),
+                    (_, KeyCode::PageDown) => v.scroll(v.focus, page),
                     (_, KeyCode::PageUp) => v.scroll(v.focus, -page),
                     (_, KeyCode::Char('g') | KeyCode::Home) => v.top = [0; 3],
                     (_, KeyCode::Char('G') | KeyCode::End) => v.top = [0, 1, 2].map(|i| v.spans[i].len().saturating_sub(rows)),
-                    (_, KeyCode::Char('l') | KeyCode::Right) => v.skip += 4,
-                    (_, KeyCode::Char('h') | KeyCode::Left) => v.skip = v.skip.saturating_sub(4),
+                    (_, KeyCode::Char('l')) => v.skip += 4,
+                    (_, KeyCode::Char('h')) => v.skip = v.skip.saturating_sub(4),
                     (_, KeyCode::Tab) => v.focus = (v.focus + 1) % 3,
                     _ => {}
                 }
@@ -379,9 +473,9 @@ mod tests {
             assert_eq!((v.selected, v.conflicts(), v.rows.len()), (1, 1, 2));
             assert_eq!(v.result.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["a", "new", "b", "c", "d", "e", "f", "g"]);
             // taken from local: new against remote, no ribbon to local; the conflict is red
-            assert_eq!((v.result[1].kind, v.result[4].kind), (Kind::Add, Kind::Delete));
-            assert_eq!(v.pairs[0].ribbons.iter().map(|r| r.kind).collect::<Vec<_>>(), [Kind::Delete]);
-            assert_eq!(v.pairs[1].ribbons.iter().map(|r| r.kind).collect::<Vec<_>>(), [Kind::Add, Kind::Delete]);
+            assert_eq!((v.result[1].kind, v.result[4].kind), (Kind::Add, Kind::Conflict));
+            assert_eq!(v.pairs[0].ribbons.iter().map(|r| r.kind).collect::<Vec<_>>(), [Kind::Conflict]);
+            assert_eq!(v.pairs[1].ribbons.iter().map(|r| r.kind).collect::<Vec<_>>(), [Kind::Add, Kind::Conflict]);
             assert_eq!(v.merged().text, crate::merge::merge3(BASE, LOCAL_TEXT, REMOTE_TEXT).text);
         });
     }
@@ -409,6 +503,51 @@ mod tests {
             assert_eq!((v.arrow(0, 4), v.arrow(1, 3), v.arrow(0, 1)), (Some(1), Some(1), None));
             v.take(0);
             assert_eq!((v.arrow(0, 4), v.arrow(1, 3)), (None, Some(1)));
+        });
+    }
+
+    #[test]
+    fn says_what_to_do_next() {
+        with(LOCAL_TEXT, REMOTE_TEXT, |v| {
+            assert_eq!(v.help().1, Some(Kind::Conflict));
+            // the words that differ stand out in a conflict
+            assert_eq!(v.pairs[0].left[4].emph, [(0, 2)]);
+            v.select(false, |_, _| true);
+            assert_eq!(v.help().1, None);
+            v.select(true, |_, _| true);
+            v.take(0);
+            assert_eq!(v.help().1, Some(Kind::Add));
+        });
+    }
+
+    #[test]
+    fn the_cursor_marks_a_side_and_space_takes_it() {
+        with(LOCAL_TEXT, REMOTE_TEXT, |v| {
+            let marked = |v: &View| [&v.pairs[0].left, &v.result, &v.pairs[1].right].map(|c| c.iter().filter(|c| c.cursor).map(|c| c.text.clone()).collect::<Vec<_>>());
+            assert_eq!(marked(v), [vec!["D1".to_string()], vec![], vec![]]);
+            v.point(1);
+            assert_eq!(marked(v), [vec![], vec![], vec!["D2".to_string()]]);
+            v.pick();
+            assert!(v.merged().text.contains("c\nD2\ne"));
+            v.point(0);
+            v.pick();
+            assert!(v.merged().text.contains("c\nD1\ne"));
+            v.pick();
+            assert_eq!(v.conflicts(), 1);
+        });
+    }
+
+    #[test]
+    fn the_background_reaches_one_line_around_the_open_conflict() {
+        with(LOCAL_TEXT, REMOTE_TEXT, |v| {
+            let marked = |v: &View| [&v.pairs[0].left, &v.result, &v.pairs[1].right].map(|c| c.iter().filter(|c| c.kind == Kind::Conflict).map(|c| c.text.clone()).collect::<Vec<_>>());
+            assert_eq!(marked(v), [["c", "D1", "e"], ["c", "d", "e"], ["c", "D2", "e"]]);
+            v.pick();
+            assert!(marked(v).iter().all(Vec::is_empty));
+        });
+        // a side that deleted the lines, at the end of the file
+        with("a\nb\nc\nd\ne\nf\n", "a\nb\nc\nd\ne\nf\nG\n", |v| {
+            assert_eq!(v.pairs[0].left.last().map(|c| (c.text.as_str(), c.kind)), Some(("f", Kind::Conflict)));
         });
     }
 

@@ -233,7 +233,8 @@ impl<'a> View<'a> {
         let [lw, mw, _] = p.merge_cols();
         let left = lw + nums[0] + 2 + conn;
         let middle = nums[1] + mw + 2 + conn;
-        let state = format!("  {}/{} changes, {} conflicts ", (self.selected + 1).min(self.rows.len()), self.rows.len(), self.conflicts());
+        let open = self.conflicts();
+        let state = format!("  {}/{} changes, {open} conflict{} ", (self.selected + 1).min(self.rows.len()), self.rows.len(), if open == 1 { "" } else { "s" });
         let bar = fit(" Local", left) + &fit(&format!("Result  {}", self.name), middle.saturating_sub(2)) + "  Remote";
         let bar = fit(&bar, p.width.saturating_sub(state.len())) + &state;
         let head = Style { fg: Some(p.palette.header), bg: Some(p.palette.header_bg), bold: true, ..Style::default() };

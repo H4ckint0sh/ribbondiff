@@ -1,26 +1,79 @@
 # ribbondiff
 
-Side-by-side diffs in the terminal with the curved ribbons of
-[diffbandit.nvim](https://github.com/CoreyKaylor/diffbandit.nvim). Works as a pager for git
-and lazygit, and as a viewer of its own.
+Side-by-side diffs in the terminal, with curved ribbons that show where each change went.
+
+![Two versions of a file side by side, with ribbons joining the changes](docs/diff.png)
+
+ribbondiff brings the look of [diffbandit.nvim](https://github.com/CoreyKaylor/diffbandit.nvim)
+to any terminal. It is a single program that works as:
+
+- a **pager** for git and lazygit
+- an **interactive viewer** for two files or a whole repository
+- a **merge tool** with three panes
+
+Lines are aligned the way IntelliJ does it, changed words are highlighted inside changed lines,
+and code has syntax colours. The default theme follows nord.nvim.
+
+**Contents:** [Install](#install) · [Usage](#usage) · [git](#git) · [lazygit](#lazygit) ·
+[Merging](#merging) · [Configuration](#configuration) · [Terminals](#terminals)
+
+## Reading a diff
+
+| Colour | Meaning |
+| --- | --- |
+| Green | added lines; the thin line on the other side is where they go in |
+| Red | deleted lines; the thin line on the other side is where they were |
+| Blue | changed lines, with the changed words brighter |
+
+New and deleted files keep the same layout, with one side empty:
+
+![A new file in green on the right, a deleted file in red on the left](docs/files.png)
+
+## Install
+
+You need [Rust](https://rustup.rs).
 
 ```sh
-cargo build --release          # target/release/ribbondiff
-git diff | ribbondiff              # any unified diff on stdin
-ribbondiff diff OLD NEW            # two files, interactive
-ribbondiff git [--staged]          # changed files, interactive
-ribbondiff --help                  # everything else
+git clone https://github.com/H4ckint0sh/ribbondiff.git
+cd ribbondiff
+cargo install --path .
 ```
 
-Ribbons are images in terminals with Kitty graphics and Unicode placeholders (Rex, Ghostty,
-kitty), and block characters elsewhere. In tmux, images need `renderer = "kitty"` and
-`allow-passthrough on`.
+This puts `ribbondiff` in `~/.cargo/bin`. If git or lazygit cannot find it there, use the full
+path in the settings below.
+
+## Usage
+
+| Command | |
+| --- | --- |
+| `git diff \| ribbondiff` | show any unified diff from stdin |
+| `ribbondiff diff OLD NEW` | compare two files, interactive |
+| `ribbondiff git [--staged]` | browse the changed files of a repository, interactive |
+| `ribbondiff pager OLD NEW` | print the comparison of two files |
+| `ribbondiff merge BASE LOCAL REMOTE OUTPUT` | [merge](#merging) in three panes |
+
+`ribbondiff --help` lists every option. Some useful ones: `--mode unified`,
+`--ignore-whitespace`, `--theme NAME` and `--no-pager`.
+
+Keys in the interactive diff:
+
+| Key | |
+| --- | --- |
+| `]c` `[c` | next, previous change |
+| `]f` `[f` | next, previous file |
+| `j` `k`, arrows, mouse wheel | scroll |
+| `space` `PgUp`, `ctrl-d` `ctrl-u` | scroll a page, half a page |
+| `g` `G` | top, bottom |
+| `h` `l` | scroll sideways |
+| `tab` | switch side |
+| `s` | scroll both sides together, or each on its own |
+| `q` | close |
 
 ## git
 
 ```sh
-git config --global pager.diff /path/to/ribbondiff
-git config --global pager.show /path/to/ribbondiff
+git config --global pager.diff ribbondiff
+git config --global pager.show ribbondiff
 ```
 
 ribbondiff reads all its input before it shows anything, so it is a poor fit for `core.pager`
@@ -28,43 +81,95 @@ and a long `git log`.
 
 ## lazygit
 
+In lazygit's `config.yml`:
+
 ```yaml
 git:
   diffRenderers:
-    - command: /path/to/ribbondiff --no-pager
+    - command: ribbondiff --no-pager
       type: stdinFilter
 ```
 
+To solve conflicts from lazygit, first set ribbondiff as git's [merge tool](#merging). Then
+press `M` in the Files panel and `m` for the external merge tool. It goes through all
+conflicted files, one after another.
+
 ## Merging
 
-`ribbondiff merge BASE LOCAL REMOTE OUTPUT` shows local, result and remote side by side.
-Changes that do not conflict are in the result from the start; conflicts are red.
+Local, result and remote side by side. Changes that do not conflict are in the result from the
+start. Conflicts are red, and the arrows show what you can take:
+
+![Three panes with one open conflict in red](docs/merge.png)
+
+After taking the local side:
+
+![The same merge with the conflict resolved](docs/merge-resolved.png)
+
+Set it as git's merge tool, then run `git mergetool` when a merge stops on conflicts:
+
+```sh
+git config --global merge.tool ribbondiff
+git config --global mergetool.ribbondiff.cmd 'ribbondiff merge "$BASE" "$LOCAL" "$REMOTE" "$MERGED"'
+git config --global mergetool.ribbondiff.trustExitCode true
+git config --global mergetool.keepBackup false    # optional: leave no .orig files
+```
 
 | Key | |
 | --- | --- |
 | `n` `N` | next, previous conflict |
 | `]c` `[c` | next, previous change |
-| `>` `<` | take local, remote (again: put it back); a click on `»` or `«` does the same |
+| `>` `<` | take local, remote; again to put it back |
 | `b` `x` `u` | take both, neither, undo |
 | `w` `q` | save, quit |
 
-Conflicts left open are saved with conflict markers, and the exit code is 1. `--auto` merges
-without the view.
+Clicking `»` or `«` takes that side too. The scroll keys are those of the diff view.
 
-```sh
-git config --global merge.tool ribbondiff
-git config --global mergetool.ribbondiff.cmd '/path/to/ribbondiff merge "$BASE" "$LOCAL" "$REMOTE" "$MERGED"'
-git config --global mergetool.ribbondiff.trustExitCode true
-```
+Conflicts left open are saved with conflict markers, and the exit code is 1. `--auto` merges
+without the view. The result cannot be edited by hand in the view.
 
 ## Configuration
 
-`~/.config/ribbondiff/config.toml`; `ribbondiff --generate-config` writes one with every option
-explained (see [examples/config.toml](examples/config.toml)). `ribbondiff --list-themes` lists the
-themes; the default, Nord, has the colours of nord.nvim. Files whose sides drift far apart get wider ribbons than in diffbandit.nvim; set
-`max_divider_width = 1.45` for its fixed width.
+Settings live in `~/.config/ribbondiff/config.toml`. Every key is optional, and command-line
+options win over the file.
+
+```sh
+ribbondiff --generate-config   # write a file with every option explained
+ribbondiff --config            # show the file and where it is
+ribbondiff --list-themes       # list the themes
+```
+
+For example:
+
+```toml
+theme = "Nord"
+mode = "side-by-side"      # or "unified"
+word_diff = true
+context = 3
+
+[ribbon]
+renderer = "auto"          # "kitty" = always images, "cells" = always block characters
+max_divider_width = 4.0    # 1.45 = the fixed width of diffbandit.nvim
+
+[colors]
+add = "#3b5440"
+delete = "#5a3a42"
+change = "#34465e"
+```
+
+See [examples/config.toml](examples/config.toml) for the rest. `themes_dir` adds your own
+`.tmTheme` files.
+
+## Terminals
+
+| Terminal | Ribbons |
+| --- | --- |
+| kitty, Ghostty, Rex | smooth images (Kitty graphics with Unicode placeholders) |
+| tmux inside one of those | images with `renderer = "kitty"` and tmux's `allow-passthrough on` |
+| others | block characters |
+
+ribbondiff needs a terminal with 24-bit colour.
 
 ## Licence
 
-Apache-2.0. The diff alignment and the ribbon geometry are ported from diffbandit.nvim, which
-models IntelliJ's diff viewer.
+[Apache-2.0](LICENSE). The diff alignment and the ribbon geometry are ported from
+diffbandit.nvim, which models IntelliJ's diff viewer.

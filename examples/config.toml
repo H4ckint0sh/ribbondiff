@@ -1,0 +1,61 @@
+# ribbon configuration: ~/.config/ribbon/config.toml
+# Every key is optional; command-line flags win over this file.
+
+# Syntax theme, `ribbon --list-themes` shows them all.
+theme = "Nord"
+# Directory with extra .tmTheme files, used by file name.
+# themes_dir = "/path/to/themes"
+
+# "side-by-side" or "unified"
+mode = "side-by-side"
+# Print directly instead of through less.
+no_pager = false
+line_numbers = true
+# Highlight the changed words within changed lines.
+word_diff = true
+# Show lines that differ only in whitespace as unchanged.
+ignore_whitespace = false
+# Unchanged lines around changes, for `ribbon pager`; a piped diff has git's own.
+context = 3
+# Total width in columns, 0 = the terminal's width.
+max_width = 0
+# "auto", "always" or "never"
+color = "auto"
+# Title bar with the file name and line counts.
+file_header = true
+# In the interactive views, scrolling one side scrolls the other.
+scroll_lock = true
+
+[ribbon]
+# "auto" (images when the terminal supports them), "kitty" (always images) or
+# "cells" (always block characters)
+renderer = "auto"
+# Curve width in line heights.
+divider_width = 1.45
+# Files whose two sides drift far apart get a wider curve, up to this, so steep ribbons
+# stay apart. Set it to 1.45 for diffbandit.nvim's fixed width.
+max_divider_width = 4.0
+# The line at an insertion point continues the terminal's underline. If the two do not
+# meet in your font, adjust these (in line heights, default 1/18).
+# line_thickness = 0.0556
+# line_offset = 0.0556
+# "auto", "srgb" or "display-p3"
+image_colorspace = "auto"
+# Cell size in pixels, measured when unset.
+# cell_px = [16, 34]
+
+# Colours are derived from the theme; override any of them here.
+[colors]
+# background = "#2e3440"
+# foreground = "#d8dee9"
+# line_number = "#4c566a"
+# separator = "#373e4c"
+# header = "#88c0d0"
+# add = "#3b5440"
+# delete = "#5a3a42"
+# change = "#34465e"
+# change_emphasis = "#4a6588"
+
+# Highlight more extensions as a language ribbon knows.
+# [languages.json]
+# extensions = ["jsonl", "webmanifest"]

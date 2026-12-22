@@ -1,6 +1,5 @@
-mod engine;
-mod myers;
-mod word;
+mod lines;
+mod words;
 
-pub use engine::{diff_blocks, Block, ChangeKind, Line, is_unimportant};
-pub use word::{emphasis, WordSpan};
+pub use lines::compare_lines;
+pub use words::{compare_and_split, diff, Range, SubBlock};

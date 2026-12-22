@@ -5,18 +5,16 @@ edition = "2021"
 description = "Side-by-side terminal diff viewer with a connector gutter (ribbon) — standalone port of diffbandit.nvim's model"
 license = "Apache-2.0"
 
-[[bin]]
-name = "ribbon"
-path = "src/main.rs"
-
-[lib]
-name = "ribbon"
-path = "src/lib.rs"
-
 [dependencies]
-crossterm = "0.28"
-clap = { version = "4", features = ["derive"] }
 anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.28"
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+syntect = "5"
+toml = "0.8"
+two-face = "0.5"
+unicode-width = "0.2"
 
 [profile.release]
 opt-level = 3

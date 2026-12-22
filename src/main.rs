@@ -1,207 +1,278 @@
-use clap::{Parser, Subcommand};
-use crossterm::{
-    event::{self, Event, KeyCode, KeyModifiers},
-    execute, terminal, cursor,
-};
-use std::io::{self, Write};
-use ribbon::render::View;
+use anyhow::{Context, Result};
+use clap::{Args, Parser, Subcommand};
+use std::io::{IsTerminal, Read, Write};
+use std::path::PathBuf;
+use std::process::{Command, ExitCode, Stdio};
 
+mod config;
+mod diff;
+mod git;
+mod merge;
+mod merge_tui;
+mod nord;
+mod patch;
+mod render;
+mod theme;
+mod tui;
+
+use config::{ColorMode, Config, Connector, DiffMode};
+use render::{kitty, row::Painter};
+use theme::Highlighter;
+
+/// Diff viewer that joins both sides with ribbons, after diffbandit.nvim.
+///
+/// Without a command it reads a diff on stdin: `git diff | ribbon`.
 #[derive(Parser)]
-#[command(name = "ribbon")]
-#[command(about = "Side-by-side terminal diff viewer with a connector gutter")]
+#[command(name = "ribbon", version)]
 struct Cli {
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
+    #[command(flatten)]
+    opts: Opts,
+    /// Read the diff from a file instead of stdin
+    #[arg(short, long)]
+    input: Option<PathBuf>,
+    /// Show the config file's path and contents
+    #[arg(long)]
+    config: bool,
+    /// Write a config file with the default settings
+    #[arg(long)]
+    generate_config: bool,
+    /// List the available themes
+    #[arg(long)]
+    list_themes: bool,
+}
+
+/// Each flag overrides the config file.
+#[derive(Args)]
+struct Opts {
+    /// Syntax theme
+    #[arg(long, global = true)]
+    theme: Option<String>,
+    #[arg(long, global = true, value_enum)]
+    mode: Option<DiffMode>,
+    /// Print directly instead of through less
+    #[arg(long, global = true)]
+    no_pager: bool,
+    #[arg(long, global = true, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    line_numbers: Option<bool>,
+    /// Highlight changed words
+    #[arg(long, global = true, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    word_diff: Option<bool>,
+    /// Title bar with file name and line counts
+    #[arg(long, global = true, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    file_header: Option<bool>,
+    /// Show lines that differ only in whitespace as unchanged
+    #[arg(long, global = true, alias = "ignore-ws")]
+    ignore_whitespace: bool,
+    /// Unchanged lines around changes when comparing files
+    #[arg(long, global = true)]
+    context: Option<usize>,
+    /// Total width in columns, 0 = the terminal's
+    #[arg(long, global = true, alias = "width")]
+    max_width: Option<usize>,
+    #[arg(long, global = true, value_enum)]
+    color: Option<ColorMode>,
+    /// How to draw ribbons
+    #[arg(long, global = true, value_enum)]
+    renderer: Option<Connector>,
+    /// Same as --renderer=cells
+    #[arg(long, global = true)]
+    no_images: bool,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Open a side-by-side TUI diff of two files
-    Diff {
-        left: String,
-        right: String,
-        #[arg(long)] ignore_ws: bool,
-    },
-    /// Print a side-by-side diff to stdout (pager mode, no TUI)
-    Pager {
-        left: String,
-        right: String,
-        #[arg(long)] width: Option<usize>,
-        #[arg(long)] height: Option<usize>,
-        #[arg(long)] ignore_ws: bool,
-    },
-    /// 3-way merge; writes output file, exits non-zero if unresolved
-    Merge {
-        base: String,
-        left: String,
-        right: String,
-        output: String,
-    },
-    /// Browse changed files in the current git repo (lazygit-style panel)
+    /// Compare two files interactively
+    Diff { left: PathBuf, right: PathBuf },
+    /// Print the comparison of two files
+    Pager { left: PathBuf, right: PathBuf },
+    /// Browse the changed files of the current repository
     Git {
-        #[arg(long)] staged: bool,
+        /// Show what is staged instead of all changes
+        #[arg(long)]
+        staged: bool,
+    },
+    /// Three-way merge into OUTPUT, in three panes; exits with 1 when conflicts remain
+    Merge {
+        base: PathBuf,
+        left: PathBuf,
+        right: PathBuf,
+        output: PathBuf,
+        /// Merge without the view, leaving conflict markers
+        #[arg(long)]
+        auto: bool,
     },
 }
 
-fn read_file(p: &str) -> anyhow::Result<String> {
-    Ok(std::fs::read_to_string(p)?)
-}
-
-fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
-    match cli.cmd {
-        Cmd::Diff { left, right, ignore_ws } => run_tui(&left, &right, ignore_ws),
-        Cmd::Pager { left, right, width, height, ignore_ws } => {
-            let l = read_file(&left)?;
-            let r = read_file(&right)?;
-            let v = View::load(&l, &r, ignore_ws, &left, &right);
-            let w = width.unwrap_or(120);
-            let h = height.unwrap_or(40);
-            for row in v.render_rows(w, h) { println!("{}", row); }
-            Ok(())
-        }
-        Cmd::Merge { base, left, right, output } => {
-            let b = read_file(&base)?;
-            let l = read_file(&left)?;
-            let r = read_file(&right)?;
-            let merged = ribbon::merge::merge3(&b, &l, &r);
-            if merged.contains("<<<<<<< LOCAL") {
-                std::fs::write(&output, &merged)?;
-                eprintln!("conflicts remain; wrote {}", output);
-                std::process::exit(1);
+impl Opts {
+    fn apply(self, c: &mut Config) {
+        fn set<T>(to: &mut T, from: Option<T>) {
+            if let Some(v) = from {
+                *to = v;
             }
-            std::fs::write(&output, &merged)?;
-            Ok(())
         }
-        Cmd::Git { staged } => run_git_panel(staged),
+        set(&mut c.theme, self.theme);
+        set(&mut c.mode, self.mode);
+        set(&mut c.line_numbers, self.line_numbers);
+        set(&mut c.word_diff, self.word_diff);
+        set(&mut c.file_header, self.file_header);
+        set(&mut c.context, self.context);
+        set(&mut c.max_width, self.max_width);
+        set(&mut c.color, self.color);
+        set(&mut c.ribbon.renderer, self.renderer);
+        c.no_pager |= self.no_pager;
+        c.ignore_whitespace |= self.ignore_whitespace;
+        if self.no_images {
+            c.ribbon.renderer = Connector::Cells;
+        }
     }
 }
 
-fn run_tui(left_path: &str, right_path: &str, ignore_ws: bool) -> anyhow::Result<()> {
-    let l = read_file(left_path)?;
-    let r = read_file(right_path)?;
-    let mut view = View::load(&l, &r, ignore_ws, left_path, right_path);
-
-    terminal::enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, terminal::EnterAlternateScreen, cursor::Hide)?;
-    let res = tui_loop(&mut stdout, &mut view, || Ok(()));
-    execute!(stdout, terminal::LeaveAlternateScreen, cursor::Show)?;
-    terminal::disable_raw_mode()?;
-    res
+fn read(p: &PathBuf) -> Result<Vec<u8>> {
+    std::fs::read(p).with_context(|| format!("reading {}", p.display()))
 }
 
-fn tui_loop(
-    stdout: &mut io::Stdout,
-    view: &mut View,
-    mut on_quit: impl FnMut() -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
-    loop {
-        let (w, h) = terminal::size()?;
-        let w = w as usize;
-        let h = h as usize;
-        let body_h = h.saturating_sub(2);
-        let rows = view.render_rows(w, body_h);
+fn read_text(p: &PathBuf) -> Result<String> {
+    String::from_utf8(read(p)?).with_context(|| format!("{} is not UTF-8 text", p.display()))
+}
 
-        execute!(stdout, cursor::MoveTo(0, 0))?;
-        // header
-        write!(stdout, "{}\r\n", view.header(w))?;
-        for row in &rows {
-            write!(stdout, "{}\r\n", row)?;
+/// Total width: max_width, then $COLUMNS, then the terminal, else 160.
+fn width(cfg: &Config) -> usize {
+    if cfg.max_width > 0 {
+        return cfg.max_width;
+    }
+    let columns = std::env::var("COLUMNS").ok().and_then(|c| c.parse().ok()).filter(|c| *c > 0);
+    columns.or_else(|| crossterm::terminal::size().ok().map(|s| s.0 as usize).filter(|w| *w > 0)).unwrap_or(160)
+}
+
+fn painter(cfg: &Config, hl: &Highlighter) -> Painter {
+    let tty = std::io::stdout().is_terminal();
+    let color = cfg.color == ColorMode::Always || (cfg.color == ColorMode::Auto && tty);
+    let lazygit = if color { kitty::lazygit_tty() } else { None };
+    // images only help where the text ends up on the screen, or when asked for
+    let images = color && (tty || cfg.ribbon.renderer == Connector::Kitty) && cfg.mode == DiffMode::SideBySide;
+    Painter {
+        palette: hl.palette.clone(),
+        color,
+        lazygit: lazygit.is_some() || std::env::var_os("LG_CONFIG_FILE").is_some(),
+        line_images: Vec::new(),
+        kitty: if images { kitty::Kitty::detect(cfg, lazygit.as_deref()) } else { None },
+        digits: [0; 2],
+        width: width(cfg),
+    }
+}
+
+/// Print `text`, through less when it goes to a terminal. A reader that stops early is fine.
+fn print(text: &str, no_pager: bool) -> Result<()> {
+    let ignore_closed = |r: std::io::Result<()>| match r {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        r => r,
+    };
+    if no_pager || !std::io::stdout().is_terminal() {
+        return Ok(ignore_closed(std::io::stdout().write_all(text.as_bytes()))?);
+    }
+    let mut less = Command::new("less")
+        .args(["-R", "-F", "-X", "-S"])
+        // print the image placeholders instead of <U+10EEEE>
+        .env("LESSUTFCHARDEF", "10EEEE:p")
+        .stdin(Stdio::piped())
+        .spawn()
+        .context("running less (use --no-pager to do without)")?;
+    let written = less.stdin.take().expect("piped").write_all(text.as_bytes());
+    less.wait()?;
+    Ok(ignore_closed(written)?)
+}
+
+fn run() -> Result<ExitCode> {
+    let cli = Cli::parse();
+    if cli.generate_config {
+        println!("wrote {}", Config::generate()?.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    if cli.config {
+        let path = Config::path();
+        println!("{}", path.display());
+        match std::fs::read_to_string(&path) {
+            Ok(s) => print!("{s}"),
+            Err(_) => println!("(no config file; `ribbon --generate-config` writes one)"),
         }
-        let status = format!(
-            " q quit  ]c next  [c prev  j/k scroll  g/G top/bot  | line {}/{} ",
-            view.scroll + 1,
-            view.left.len().max(view.right.len())
-        );
-        execute!(stdout, terminal::Clear(terminal::ClearType::CurrentLine))?;
-        write!(stdout, "{}", status)?;
-        stdout.flush()?;
-
-        match event::read()? {
-            Event::Key(k) => {
-                if k.modifiers.contains(KeyModifiers::CONTROL)
-                    && k.code == KeyCode::Char('c') { break; }
-                match k.code {
-                    KeyCode::Char('q') | KeyCode::Esc => { on_quit()?; break; }
-                    KeyCode::Char(']') => view.next_hunk(),
-                    KeyCode::Char('[') => view.prev_hunk(),
-                    KeyCode::Char('j') | KeyCode::Down => view.scroll_down(1),
-                    KeyCode::Char('k') | KeyCode::Up => view.scroll_up(1),
-                    KeyCode::PageDown | KeyCode::Char(' ') => view.scroll_down(body_h),
-                    KeyCode::PageUp => view.scroll_up(body_h),
-                    KeyCode::Char('g') | KeyCode::Home => view.goto_top(),
-                    KeyCode::Char('G') | KeyCode::End => view.goto_bottom(),
-                    _ => {}
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut cfg = Config::load()?;
+    cli.opts.apply(&mut cfg);
+    if cli.list_themes {
+        for name in theme::themes(cfg.themes_dir.as_deref())?.keys() {
+            println!("{name}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let hl = Highlighter::new(&cfg)?;
+    match cli.cmd {
+        Some(Cmd::Diff { left, right }) => {
+            // only side by side has two documents to scroll
+            cfg.mode = DiffMode::SideBySide;
+            let (a, b) = (read(&left)?, read(&right)?);
+            tui::diff((&left.to_string_lossy(), &right.to_string_lossy()), &a, &b, &cfg, &hl, &mut painter(&cfg, &hl))?;
+        }
+        Some(Cmd::Git { staged }) => {
+            cfg.mode = DiffMode::SideBySide;
+            let repo = git::Repo::open(staged)?;
+            let files = repo.changed_files()?;
+            if files.is_empty() {
+                println!("no changes");
+            } else {
+                tui::browse(&repo, &files, &cfg, &hl, &mut painter(&cfg, &hl))?;
+            }
+        }
+        Some(Cmd::Pager { left, right }) => {
+            let names = (left.to_string_lossy(), right.to_string_lossy());
+            let (a, b) = (read_text(&left)?, read_text(&right)?);
+            print(&patch::render_pair((&names.0, &names.1), &a, &b, &cfg, &hl, &mut painter(&cfg, &hl)), cfg.no_pager)?;
+        }
+        Some(Cmd::Merge { base, left, right, output, auto }) => {
+            let (b, l, r) = (read_text(&base)?, read_text(&left)?, read_text(&right)?);
+            let merged = if auto || !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                merge::merge3(&b, &l, &r)
+            } else {
+                let name = output.to_string_lossy();
+                match merge_tui::run(&name, [&b, &l, &r], &cfg, &hl, &mut painter(&cfg, &hl))? {
+                    Some(m) => m,
+                    None => {
+                        eprintln!("merge not saved; {name} is unchanged");
+                        return Ok(ExitCode::from(1));
+                    }
+                }
+            };
+            std::fs::write(&output, merged.text).with_context(|| format!("writing {}", output.display()))?;
+            if merged.conflicts > 0 {
+                eprintln!("{} conflicts left in {}", merged.conflicts, output.display());
+                return Ok(ExitCode::from(1));
+            }
+        }
+        None => {
+            let mut input = Vec::new();
+            match &cli.input {
+                Some(p) => input = read(p)?,
+                None if std::io::stdin().is_terminal() => {
+                    anyhow::bail!("nothing on stdin: use `git diff | ribbon`, `ribbon git` or `ribbon --help`")
+                }
+                None => {
+                    std::io::stdin().read_to_end(&mut input)?;
                 }
             }
-            Event::Resize(_, _) => {}
-            _ => {}
+            let input = String::from_utf8_lossy(&input);
+            if !input.trim().is_empty() {
+                print(&patch::render(&input, &cfg, &hl, &mut painter(&cfg, &hl)), cfg.no_pager)?;
+            }
         }
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
-fn run_git_panel(staged: bool) -> anyhow::Result<()> {
-    let files = ribbon::git::changed_files(staged)?;
-    if files.is_empty() {
-        println!("no changes");
-        return Ok(());
-    }
-
-    terminal::enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, terminal::EnterAlternateScreen, cursor::Hide)?;
-
-    let mut sel = 0usize;
-    let res: anyhow::Result<Option<usize>> = (|| {
-        loop {
-            let (_, h) = terminal::size()?;
-            let visible = (h as usize).saturating_sub(2);
-            execute!(stdout, cursor::MoveTo(0, 0))?;
-            write!(stdout, " {} changed file(s) — Enter open, q quit\r\n",
-                   files.len())?;
-            for (i, f) in files.iter().enumerate().take(visible) {
-                let marker = if i == sel { "> " } else { "  " };
-                execute!(stdout, terminal::Clear(terminal::ClearType::CurrentLine))?;
-                write!(stdout, "{}{} {}\r\n", marker, f.status, f.path)?;
-            }
-            stdout.flush()?;
-
-            match event::read()? {
-                Event::Key(k) => match k.code {
-                    KeyCode::Char('q') | KeyCode::Esc => return Ok(None),
-                    KeyCode::Char('j') | KeyCode::Down => {
-                        if sel + 1 < files.len() { sel += 1; }
-                    }
-                    KeyCode::Char('k') | KeyCode::Up => {
-                        if sel > 0 { sel -= 1; }
-                    }
-                    KeyCode::Enter => return Ok(Some(sel)),
-                    _ => {}
-                },
-                _ => {}
-            }
-        }
-    })();
-
-    execute!(stdout, terminal::LeaveAlternateScreen, cursor::Show)?;
-    terminal::disable_raw_mode()?;
-
-    if let Some(idx) = res? {
-        let f = &files[idx];
-        let (old, new) = if staged {
-            ribbon::git::staged_diff_pair(&f.path)?
-        } else {
-            ribbon::git::file_diff_pair(&f.path)?
-        };
-        let tmp_old = format!("/tmp/ribbon_old_{}", std::process::id());
-        let tmp_new = format!("/tmp/ribbon_new_{}", std::process::id());
-        std::fs::write(&tmp_old, &old)?;
-        std::fs::write(&tmp_new, &new)?;
-        run_tui(&tmp_old, &tmp_new, false)?;
-        let _ = std::fs::remove_file(&tmp_old);
-        let _ = std::fs::remove_file(&tmp_new);
-    }
-    Ok(())
+fn main() -> ExitCode {
+    run().unwrap_or_else(|e| {
+        eprintln!("ribbon: {e:#}");
+        ExitCode::from(2)
+    })
 }

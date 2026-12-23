@@ -4,6 +4,9 @@ Side-by-side diffs in the terminal, with curved ribbons that show where each cha
 
 ![Two versions of a file side by side, with ribbons joining the changes](docs/diff.png)
 
+> [!WARNING]
+> ribbondiff has only been tested on macOS. It may not work correctly on Linux or Windows.
+
 ribbondiff brings the look of [diffbandit.nvim](https://github.com/CoreyKaylor/diffbandit.nvim)
 to any terminal. It is a single program that works as:
 
@@ -81,14 +84,59 @@ and a long `git log`.
 
 ## lazygit
 
-In lazygit's `config.yml`:
+![lazygit with ribbondiff's side-by-side diff in its main panel](docs/lazygit.png)
+
+These examples go in lazygit's `config.yml`; `lazygit --print-config-dir` shows where it is. They
+are tested with lazygit 0.68. If you already have `git:` or `customCommands:`, add to those instead
+of writing them twice.
+
+### Show diffs with ribbons
 
 ```yaml
 git:
   diffRenderers:
     - command: ribbondiff --no-pager
-      type: stdinFilter
 ```
+
+Press `+` in lazygit to make the diff larger, and `_` to make it smaller.
+
+### Use one column when there is little room
+
+This shows a unified diff when lazygit's diff panel is narrower than 100 columns:
+
+```yaml
+git:
+  diffRenderers:
+    - command: ribbondiff --no-pager {{if lt .width 100}}--mode unified{{end}}
+```
+
+### Switch between two views
+
+Press `|` to go to the next one:
+
+```yaml
+git:
+  diffRenderers:
+    - name: ribbons
+      command: ribbondiff --no-pager
+    - name: unified
+      command: ribbondiff --no-pager --mode unified
+```
+
+### Browse all changes full screen
+
+`V` in the Files panel opens the interactive viewer, and `q` closes it:
+
+```yaml
+customCommands:
+  - key: "V"
+    context: "files"
+    command: ribbondiff git
+    description: "Browse all changes in ribbondiff"
+    output: terminal
+```
+
+### Solve conflicts
 
 lazygit draws conflicted files itself. This makes `M` open the selected file in ribbondiff's
 [merge view](#merging) instead of lazygit's own menu:
@@ -106,6 +154,17 @@ customCommands:
       mergetool --no-prompt --tool=ribbondiff -- {{.SelectedPath | quote}}
     description: "Solve conflicts in ribbondiff"
     output: terminal
+```
+
+Choose a side with `←` `→`, take it with `space`, then save with `w`. lazygit shows the file as
+staged.
+
+### Go straight back to lazygit
+
+After `V` and `M`, lazygit waits for enter before it comes back. To skip that:
+
+```yaml
+promptToReturnFromSubprocess: false
 ```
 
 ## Merging

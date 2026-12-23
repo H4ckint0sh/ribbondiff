@@ -156,7 +156,6 @@ fn painter(cfg: &Config, hl: &Highlighter) -> Painter {
         palette: hl.palette.clone(),
         color,
         lazygit: lazygit.is_some() || std::env::var_os("LG_CONFIG_FILE").is_some(),
-        line_images: Vec::new(),
         kitty: if images { kitty::Kitty::detect(cfg, lazygit.as_deref()) } else { None },
         digits: [0; 2],
         width: width(cfg),

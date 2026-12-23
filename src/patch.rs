@@ -258,7 +258,7 @@ mod tests {
     fn plain_output_shows_both_sides() {
         let cfg = Config { file_header: false, ..Config::default() };
         let hl = Highlighter::new(&cfg).unwrap();
-        let mut p = Painter { palette: hl.palette.clone(), color: false, lazygit: false, line_images: Vec::new(), kitty: None, digits: [0; 2], width: 50 };
+        let mut p = Painter { palette: hl.palette.clone(), color: false, lazygit: false, kitty: None, digits: [0; 2], width: 50 };
         let d = "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n a\n-b c\n+b d\n";
         let out = render(d, &cfg, &hl, &mut p);
         let rows: Vec<&str> = out.lines().collect();

@@ -17,32 +17,20 @@ pub struct Style {
 }
 
 /// Builds one line of styled text, emitting codes only where the style changes.
-pub struct Line<'a> {
+pub struct Line {
     out: String,
     style: Style,
     color: bool,
-    /// lazygit drops underline colours, and a terminal may adjust text colours for contrast, so
-    /// there blanks show the line as an image instead: its id for each colour.
-    line_images: Option<&'a [(Rgb, u32)]>,
 }
 
-impl Line<'_> {
+impl Line {
     pub fn put(&mut self, text: &str, style: Style) {
         for c in text.chars() {
             self.push(c, style);
         }
     }
 
-    fn push(&mut self, c: char, mut style: Style) {
-        let mut glyph = [c, '\0', '\0'];
-        if let (Some(images), Some(under)) = (self.line_images, style.under.take_if(|_| self.line_images.is_some())) {
-            if c == ' ' {
-                // the line looks the same in every column, so one image cell is enough
-                let image = images.iter().find(|i| i.0 == under);
-                glyph = image.map_or(['▁', '\0', '\0'], |_| placeholder(0, 0));
-                style = Style { fg: Some(image.map_or(under, |i| id_color(i.1))), bg: style.bg, ..Style::default() };
-            }
-        }
+    fn push(&mut self, c: char, style: Style) {
         if self.color && style != self.style {
             self.out.push_str("\x1b[0");
             for (on, code) in [(style.bold, ";1"), (style.italic, ";3"), (style.under.is_some(), ";4")] {
@@ -58,7 +46,7 @@ impl Line<'_> {
             self.out.push('m');
             self.style = style;
         }
-        self.out.extend(glyph.into_iter().filter(|c| *c != '\0'));
+        self.out.push(c);
     }
 
     fn raw(&mut self, s: &str) {
@@ -83,9 +71,8 @@ impl Line<'_> {
 pub struct Painter {
     pub palette: Palette,
     pub color: bool,
+    /// Printing into lazygit's main panel.
     pub lazygit: bool,
-    /// Images of the insertion line, by colour; only used in lazygit.
-    pub line_images: Vec<(Rgb, u32)>,
     pub kitty: Option<Kitty>,
     /// Digits of the left and right line numbers, 0 = no line numbers.
     pub digits: [usize; 2],
@@ -101,8 +88,8 @@ fn gutter(c: &Cell) -> Kind {
 pub type Spans = [Vec<Span>];
 
 impl Painter {
-    pub fn line(&self) -> Line<'_> {
-        Line { out: String::new(), style: Style::default(), color: self.color, line_images: self.lazygit.then_some(&self.line_images) }
+    pub fn line(&self) -> Line {
+        Line { out: String::new(), style: Style::default(), color: self.color }
     }
 
     pub fn conn_cols(&self) -> usize {
@@ -126,11 +113,13 @@ impl Painter {
     fn separator(&self, l: &mut Line, cell: Option<&Cell>) {
         let band = cell.and_then(|c| self.palette.band(c.band));
         let under = cell.and_then(|c| c.under).and_then(|k| self.palette.band(k));
+        if let Some(id) = cell.and_then(|c| c.line) {
+            return l.put(&String::from_iter(placeholder(0, 0)), Style { fg: Some(id_color(id)), bg: band, ..Style::default() });
+        }
         match band {
             // a band runs through the separator
             Some(_) => l.push(' ', Style { bg: band, ..Style::default() }),
-            // in lazygit only blanks can carry the line
-            None => l.push(if self.lazygit && under.is_some() { ' ' } else { '│' }, Style { fg: Some(self.palette.separator), under, ..Style::default() }),
+            None => l.push('│', Style { fg: Some(self.palette.separator), under, ..Style::default() }),
         }
     }
 
@@ -351,18 +340,26 @@ impl Painter {
 
     /// Every row of `hunk` side by side.
     pub fn hunk(&mut self, hunk: &Hunk, left: &Spans, right: &Spans) -> String {
-        if self.lazygit && self.line_images.is_empty() {
-            for kind in [Kind::Add, Kind::Delete] {
-                let line = Ribbon { lt: 1.0, lb: 1.0, rt: 1.0, rb: 1.0, kind };
-                let id = self.kitty.as_mut().and_then(|k| k.send(&[line], 1, &self.palette).ok());
-                self.line_images.extend(self.palette.band(kind).zip(id));
-            }
-        }
+        // lazygit drops underline colours: there an image behind the text draws the insertion line,
+        // and with no underline to meet, it sits exactly on the row boundary
+        let (lw, rw) = self.text_cols();
+        let [ln, rn] = self.digits.map(|d| if d == 0 { 0 } else { d + 1 });
+        let mut kitty = self.kitty.take();
+        let mut lines = |cells: &[Cell], (left, cols): (usize, usize)| -> Vec<Cell> {
+            let mut image = |c: &Cell| {
+                let (k, color) = (kitty.as_mut()?, self.palette.band(c.under?)?);
+                k.line.offset = 0.0;
+                k.line((c.num, &c.text, left), left, cols, color).ok()
+            };
+            cells.iter().map(|c| if self.lazygit { Cell { line: image(c), under: None, ..c.clone() } } else { c.clone() }).collect()
+        };
+        let (lefts, rights) = (lines(&hunk.left, (lw, lw + 1 + ln)), lines(&hunk.right, (rn, rn + 1 + rw)));
+        self.kitty = kitty;
         let (conn, _) = self.connectors(&hunk.ribbons, hunk.rows());
         let mut out = String::new();
         for (y, conn) in conn.iter().enumerate() {
-            let l = hunk.left.get(y).map(|c| (c, left[y].as_slice()));
-            let r = hunk.right.get(y).map(|c| (c, right[y].as_slice()));
+            let l = lefts.get(y).map(|c| (c, left[y].as_slice()));
+            let r = rights.get(y).map(|c| (c, right[y].as_slice()));
             out.push_str(&self.side_by_side(l, r, conn, 0));
             out.push('\n');
         }
@@ -460,7 +457,7 @@ mod tests {
         for width_ in [40, 57, 120] {
             for color in [false, true] {
                 for digits in [[0, 0], [2, 3]] {
-                    let mut p = Painter { palette: hl.palette.clone(), color, lazygit: false, line_images: Vec::new(), kitty: None, digits, width: width_ };
+                    let mut p = Painter { palette: hl.palette.clone(), color, lazygit: false, kitty: None, digits, width: width_ };
                     for l in p.hunk(&h, &sides[0], &sides[1]).lines() {
                         assert_eq!(width(l), width_, "{l:?}");
                     }
@@ -470,14 +467,14 @@ mod tests {
     }
 
     #[test]
-    fn lazygit_shows_the_line_in_blanks_without_underline() {
+    fn lazygit_gets_no_underlines() {
         let hl = Highlighter::new(&Config::default()).unwrap();
-        let line_images = vec![(Rgb(1, 2, 3), 0x040506)];
-        let p = Painter { palette: hl.palette, color: true, lazygit: true, line_images, kitty: None, digits: [0; 2], width: 80 };
-        let mut l = p.line();
-        l.put("a b", Style { fg: Some(Rgb(9, 9, 9)), under: Some(Rgb(1, 2, 3)), ..Style::default() });
-        l.put(" ", Style { under: Some(Rgb(7, 7, 7)), ..Style::default() });
-        assert_eq!(l.finish(), "\x1b[0;38;2;9;9;9ma\x1b[0;38;2;4;5;6m\u{10EEEE}\u{305}\u{305}\x1b[0;38;2;9;9;9mb\x1b[0;38;2;7;7;7m▁\x1b[0m");
+        let h = Hunk::from_files("a b\nc\n", "a b\nnew\nc\n", false, true);
+        let sides = [&h.left, &h.right].map(|v| hl.lines("a.rs", v.iter().map(|c| c.text.as_str())));
+        for lazygit in [false, true] {
+            let mut p = Painter { palette: hl.palette.clone(), color: true, lazygit, kitty: None, digits: [1; 2], width: 80 };
+            assert_eq!(p.hunk(&h, &sides[0], &sides[1]).contains(";58;2;"), !lazygit);
+        }
     }
 
     #[test]

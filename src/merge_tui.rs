@@ -381,8 +381,6 @@ impl<'a> View<'a> {
 pub fn run(name: &str, branches: [String; 2], texts: [&str; 3], cfg: &Config, hl: &Highlighter, p: &mut Painter) -> Result<Option<Merged>> {
     let mut v = View::new(name, texts, cfg, hl);
     v.branches = branches;
-    // the view has the terminal to itself, also when lazygit started it
-    p.lazygit = false;
     let mut screen = Screen::enter()?;
     let (mut pending, mut message, mut quitting) = (None, "", false);
     let saved = loop {

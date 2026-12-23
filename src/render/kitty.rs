@@ -51,7 +51,7 @@ pub struct Kitty {
     pub shape: Shape,
     /// Least and greatest curve width in line heights.
     widths: (f64, f64),
-    line: Stroke,
+    pub line: Stroke,
     p3: bool,
     tmux: bool,
     /// Written to lazygit's terminal.
@@ -118,7 +118,7 @@ impl Kitty {
     /// content, so showing the same diff again replaces the image instead of adding one.
     pub fn send(&mut self, ribbons: &[Ribbon], rows: usize, palette: &Palette) -> std::io::Result<u32> {
         let mut h = DefaultHasher::new();
-        (rows, self.cell, self.shape.cols, self.shape.w.to_bits(), self.p3).hash(&mut h);
+        (rows, self.cell, self.shape.cols, self.shape.w.to_bits(), self.line.offset.to_bits(), self.p3).hash(&mut h);
         for r in ribbons {
             [r.lt, r.lb, r.rt, r.rb].map(f64::to_bits).hash(&mut h);
             palette.band(r.kind).hash(&mut h);

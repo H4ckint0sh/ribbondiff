@@ -34,6 +34,8 @@ and code has syntax colours. The default theme follows nord.nvim.
 | Red | deleted lines; the thin line on the other side is where they were |
 | Blue | changed lines, with the changed words brighter |
 
+Inside lazygit's panel there is no thin line: the tip of the ribbon points to the place instead.
+
 New and deleted files keep the same layout, with one side empty:
 
 ![A new file in green on the right, a deleted file in red on the left](docs/files.png)

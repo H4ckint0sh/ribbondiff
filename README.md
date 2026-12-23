@@ -253,6 +253,16 @@ See [examples/config.toml](examples/config.toml) for the rest. `themes_dir` adds
 
 ribbondiff needs a terminal with 24-bit colour.
 
+## Releasing
+
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each version. To release a new one, open a pull
+request that:
+
+1. sets the new `version` in `Cargo.toml`, followed by `cargo build` to update `Cargo.lock`
+2. renames `Unreleased` in the changelog to `## VERSION - DATE`, with a new empty `Unreleased` above it
+
+When it is merged, GitHub Actions runs the tests, makes the tag and publishes the release.
+
 ## Licence
 
 [Apache-2.0](LICENSE). The diff alignment and the ribbon geometry are ported from

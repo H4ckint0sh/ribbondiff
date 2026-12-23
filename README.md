@@ -1,6 +1,12 @@
+<div align="center">
+
+<img src="docs/logo.svg" width="128" height="128" alt="">
+
 # ribbondiff
 
 Side-by-side diffs in the terminal, with curved ribbons that show where each change went.
+
+</div>
 
 ![Two versions of a file side by side, with ribbons joining the changes](docs/diff.png)
 

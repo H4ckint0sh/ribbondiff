@@ -1,6 +1,6 @@
 //! Turns laid-out lines into terminal text.
 use super::hunk::{Cell, Hunk};
-use super::kitty::{placeholders, Kitty, TILE_ROWS};
+use super::kitty::{id_color, placeholder, placeholders, Kitty, TILE_ROWS};
 use super::ribbon::{block_cell, Ribbon, CELL_SHAPE};
 use crate::config::Rgb;
 use crate::theme::{Kind, Palette, Span};
@@ -113,6 +113,9 @@ impl Painter {
     fn separator(&self, l: &mut Line, cell: Option<&Cell>) {
         let band = cell.and_then(|c| self.palette.band(c.band));
         let under = cell.and_then(|c| c.under).and_then(|k| self.palette.band(k));
+        if let Some(id) = cell.and_then(|c| c.line) {
+            return l.put(&String::from_iter(placeholder(0, 0)), Style { fg: Some(id_color(id)), bg: band, ..Style::default() });
+        }
         match band {
             // a band runs through the separator
             Some(_) => l.push(' ', Style { bg: band, ..Style::default() }),
@@ -337,19 +340,26 @@ impl Painter {
 
     /// Every row of `hunk` side by side.
     pub fn hunk(&mut self, hunk: &Hunk, left: &Spans, right: &Spans) -> String {
-        // lazygit drops underline colours, and a line drawn only in the blanks between words looks
-        // broken: there the ribbon alone marks the insertion point, exactly on the row boundary
-        let lazygit = self.lazygit;
-        if let Some(k) = self.kitty.as_mut().filter(|_| lazygit) {
-            k.line.offset = 0.0;
-        }
-        let cell = |c: &Cell| Cell { under: c.under.filter(|_| !lazygit), ..c.clone() };
+        // lazygit drops underline colours: there an image behind the text draws the insertion line,
+        // and with no underline to meet, it sits exactly on the row boundary
+        let (lw, rw) = self.text_cols();
+        let [ln, rn] = self.digits.map(|d| if d == 0 { 0 } else { d + 1 });
+        let mut kitty = self.kitty.take();
+        let mut lines = |cells: &[Cell], (left, cols): (usize, usize)| -> Vec<Cell> {
+            let mut image = |c: &Cell| {
+                let (k, color) = (kitty.as_mut()?, self.palette.band(c.under?)?);
+                k.line.offset = 0.0;
+                k.line((c.num, &c.text, left), left, cols, color).ok()
+            };
+            cells.iter().map(|c| if self.lazygit { Cell { line: image(c), under: None, ..c.clone() } } else { c.clone() }).collect()
+        };
+        let (lefts, rights) = (lines(&hunk.left, (lw, lw + 1 + ln)), lines(&hunk.right, (rn, rn + 1 + rw)));
+        self.kitty = kitty;
         let (conn, _) = self.connectors(&hunk.ribbons, hunk.rows());
         let mut out = String::new();
         for (y, conn) in conn.iter().enumerate() {
-            let (lc, rc) = (hunk.left.get(y).map(cell), hunk.right.get(y).map(cell));
-            let l = lc.as_ref().map(|c| (c, left[y].as_slice()));
-            let r = rc.as_ref().map(|c| (c, right[y].as_slice()));
+            let l = lefts.get(y).map(|c| (c, left[y].as_slice()));
+            let r = rights.get(y).map(|c| (c, right[y].as_slice()));
             out.push_str(&self.side_by_side(l, r, conn, 0));
             out.push('\n');
         }

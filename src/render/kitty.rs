@@ -2,9 +2,9 @@
 //! the text carries Unicode placeholder cells (U+10EEEE, foreground = image id, diacritics =
 //! image row and column). Placeholders are plain text, so they scroll with `less`, lazygit
 //! and the alternate screen.
-use super::ribbon::{curve_lines, image_color, rasterize, Ribbon, Shape, Stroke};
+use super::ribbon::{curve_lines, image_color, rasterize, srgb_to_display_p3, Ribbon, Shape, Stroke};
 use crate::config::{Colorspace, Config, Connector, Rgb};
-use crate::theme::Palette;
+use crate::theme::{Kind, Palette};
 use std::collections::hash_map::DefaultHasher;
 use std::fs::File;
 use std::hash::{Hash, Hasher};
@@ -125,17 +125,36 @@ impl Kitty {
         }
         let id = (h.finish() as u32 & 0xFF_FFFF).max(1);
         let (px, w, height) = rasterize(ribbons, self.shape, rows, self.cell, self.line, |k| image_color(palette, k, self.p3));
+        self.transmit(&format!("i={id},s={w},v={height},c={},r={rows},", self.shape.cols), &px)?;
+        Ok(id)
+    }
+
+    /// A line of `cols` columns behind the text, for places that drop underline colours. Its image
+    /// has a placeholder cell in the text, so it scrolls along, and a second placement that starts
+    /// `left` columns before that cell. `key` tells lines on the screen apart.
+    pub fn line(&mut self, key: impl Hash, left: usize, cols: usize, color: Rgb) -> std::io::Result<u32> {
+        let mut h = DefaultHasher::new();
+        (key, left, cols, color, self.cell, self.p3).hash(&mut h);
+        let id = (h.finish() as u32 & 0xFF_FFFF).max(1);
+        let line = Ribbon { lt: 1.0, lb: 1.0, rt: 1.0, rb: 1.0, kind: Kind::Context };
+        let color = if self.p3 { srgb_to_display_p3(color) } else { color };
+        let (px, w, height) = rasterize(&[line], Shape { cols: 1, x0: 0.0, w: 1.0 }, 1, (1, self.cell.1), self.line, |_| Some(color));
+        self.transmit(&format!("i={id},p=1,s={w},v={height},c=1,r=1,"), &px)?;
+        self.tty.write_all(&encode(&format!("a=p,i={id},p=2,P={id},Q=1,H=-{left},V=0,c={cols},r=1,z=-1,"), "", self.tmux))?;
+        Ok(id)
+    }
+
+    /// Send RGBA pixels as an image that placeholder cells show.
+    fn transmit(&mut self, head: &str, px: &[u8]) -> std::io::Result<()> {
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-        z.write_all(&px)?;
-        let head = format!("a=T,U=1,f=32,o=z,i={id},s={w},v={height},c={},r={rows},", self.shape.cols);
-        let mut out = encode(&head, &base64(&z.finish()?), self.tmux);
+        z.write_all(px)?;
+        let mut out = encode(&format!("a=T,U=1,f=32,o=z,{head}"), &base64(&z.finish()?), self.tmux);
         if self.lazygit {
             // lazygit kills us when the selection moves on, maybe halfway through an image:
             // end what the last run left open, or this image would be taken as the rest of it
             out.splice(0..0, *b"\x1b\\\x1b_Gq=2,m=0;\x1b\\");
         }
-        self.tty.write_all(&out)?;
-        Ok(id)
+        self.tty.write_all(&out)
     }
 
     pub fn delete(&mut self, id: u32) -> std::io::Result<()> {
@@ -297,6 +316,22 @@ mod tests {
         let s = placeholders(0x010203, 1, 2);
         assert!(s.starts_with("\x1b[0;38;2;1;2;3m"));
         assert!(s.contains("\u{10EEEE}\u{030D}\u{0305}\u{10EEEE}\u{030D}\u{030D}"));
+    }
+
+    #[test]
+    fn a_line_hangs_on_its_placeholder_cell() {
+        let path = std::env::temp_dir().join(format!("ribbondiff-line-{}", std::process::id()));
+        let line = Stroke { thickness: 1.0 / 18.0, offset: 0.0 };
+        let shape = Shape::for_cell((9, 18), 1.45);
+        let mut k = Kitty { tty: File::create(&path).unwrap(), cell: (9, 18), shape, widths: (1.45, 4.0), line, p3: false, tmux: false, lazygit: true };
+        let ids = [1, 2].map(|row| k.line(row, 30, 34, Rgb(1, 2, 3)).unwrap());
+        let sent = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_ne!(ids[0], ids[1]);
+        for id in ids {
+            assert!(sent.contains(&format!("a=T,U=1,f=32,o=z,i={id},p=1,s=1,v=18,c=1,r=1,")));
+            assert!(sent.contains(&format!("a=p,i={id},p=2,P={id},Q=1,H=-30,V=0,c=34,r=1,z=-1,")));
+        }
     }
 
     #[test]

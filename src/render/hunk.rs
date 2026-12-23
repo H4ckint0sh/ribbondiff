@@ -22,6 +22,8 @@ pub struct Cell {
     pub tail: Option<usize>,
     /// The other side has lines that attach below this one: underline it in their colour.
     pub under: Option<Kind>,
+    /// Image that draws that line where the terminal's underline cannot be used.
+    pub line: Option<u32>,
     /// Part of the selected change: its line number stands out.
     pub selected: bool,
     /// On the side of the change that `space` takes.
@@ -30,7 +32,7 @@ pub struct Cell {
 
 impl Cell {
     pub fn new(text: String, num: usize, kind: Kind) -> Cell {
-        Cell { text, num, kind, fill: kind, band: kind, emph: Vec::new(), tail: None, under: None, selected: false, cursor: false }
+        Cell { text, num, kind, fill: kind, band: kind, emph: Vec::new(), tail: None, under: None, line: None, selected: false, cursor: false }
     }
 }
 

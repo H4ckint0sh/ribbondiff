@@ -5,6 +5,11 @@ What changed for users in each version, newest first. Put changes that are not r
 
 ## Unreleased
 
+## 0.2.3 - 2026-12-23
+
+- This changelog. Each new release now gets its own page on GitHub with these notes.
+- ribbondiff itself works the same as in 0.2.2.
+
 ## 0.2.2 - 2026-12-23
 
 - In lazygit, the thin line that shows where lines were added or deleted is unbroken and lines up
